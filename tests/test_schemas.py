@@ -5,30 +5,66 @@ from pydantic import ValidationError
 
 from aml_agent.config import Settings
 from aml_agent.llm import get_chat_model
-from aml_agent.schemas import AlertTriage
+from aml_agent.schemas import AlertTriage, Transaction
 
 VALID = {
     "alert_id": "ALERT-0001",
     "customer_id": "C-1042",
     "rule_triggered": "CASH_STRUCTURING_5D",
-    "transaction_count": 3,
-    "total_amount": "28150.00",
+    "transactions": [
+        {"date": "2026-11-21", "type": "Cash deposit", "branch": "Branch 012", "amount": "9400.00"},
+        {"date": "2026-11-23", "type": "Cash deposit", "branch": "Branch 019", "amount": "9850.00"},
+        {"date": "2026-11-25", "type": "Cash deposit", "branch": "Branch 012", "amount": "8900.00"},
+    ],
     "urgency": "medium",
     "summary": "Three cash deposits just under $10k at two branches in five days.",
 }
 
+TXN = VALID["transactions"][0]
 
-def test_valid_triage_parses_amount_as_exact_decimal():
+
+def test_count_and_total_are_computed_from_transactions():
     triage = AlertTriage.model_validate(VALID)
+    assert triage.transaction_count == 3
     assert triage.total_amount == Decimal("28150.00")
+    assert str(triage.total_amount) == "28150.00"
+
+
+def test_computed_fields_are_not_asked_of_the_llm():
+    properties = AlertTriage.model_json_schema()["properties"]
+    assert "transaction_count" not in properties
+    assert "total_amount" not in properties
+
+
+@pytest.mark.parametrize(
+    "raw, expected",
+    [
+        ("9400.00", Decimal("9400.00")),
+        ("$9,400", Decimal("9400")),
+        (9400.0, Decimal("9400.00")),
+        ("28,150.00", Decimal("28150.00")),
+        (" $9,400.00 ", Decimal("9400.00")),
+    ],
+)
+def test_amount_is_normalized_to_cents(raw, expected):
+    amount = Transaction.model_validate({**TXN, "amount": raw}).amount
+    assert amount == expected
+    assert str(amount) == str(expected.quantize(Decimal("0.01")))
+
+
+@pytest.mark.parametrize(
+    "raw", ["0", "-5", "nine thousand", "9.400,00", "9400.005", 9400.005, "9,40", "USD 9,400"]
+)
+def test_amount_rejects_invalid_values(raw):
+    with pytest.raises(ValidationError):
+        Transaction.model_validate({**TXN, "amount": raw})
 
 
 @pytest.mark.parametrize(
     "field, bad_value",
     [
         ("urgency", "critical"),
-        ("transaction_count", 0),
-        ("total_amount", "-5"),
+        ("transactions", []),
         ("summary", "x" * 301),
     ],
 )
