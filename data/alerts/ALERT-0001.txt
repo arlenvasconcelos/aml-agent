@@ -1,0 +1,13 @@
+ALERT-0001  |  Generated 2026-11-28 06:00 by TM engine v4
+Rule: CASH_STRUCTURING_5D — 3+ cash deposits between $8,000 and $9,999.99 within 5 days
+
+Customer: C-1042 (Dana Whitfield), retail checking, risk rating MEDIUM
+Account: ****7781
+
+Triggering transactions:
+  2026-11-21  Cash deposit  Branch 012   $9,400.00
+  2026-11-23  Cash deposit  Branch 019   $9,850.00
+  2026-11-25  Cash deposit  Branch 012   $8,900.00
+
+Notes: Different branches used. No prior alerts in 24 months.
+Filing clock: SAR decision due by 2026-12-28.

@@ -1,0 +1,20 @@
+from langchain_core.language_models import BaseChatModel
+
+from aml_agent.config import Settings
+
+
+def get_chat_model(settings: Settings | None = None) -> BaseChatModel:
+    """Build the chat model named in settings. The rest of the code only sees BaseChatModel."""
+    settings = settings or Settings()
+
+    match settings.llm_provider:
+        case "ollama":
+            from langchain_ollama import ChatOllama
+
+            return ChatOllama(
+                model=settings.llm_model,
+                base_url=settings.ollama_base_url,
+                temperature=settings.llm_temperature,
+            )
+
+    raise ValueError(f"Unsupported LLM provider: {settings.llm_provider}")
