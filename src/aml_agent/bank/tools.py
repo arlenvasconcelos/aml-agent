@@ -5,14 +5,15 @@ and any totals are computed here, never by the model.
 """
 
 import datetime as dt
+import difflib
 import json
 import sqlite3
 from collections import defaultdict
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 
 from langchain_core.tools import BaseTool, StructuredTool, ToolException
-from pydantic import BaseModel, Field, ValidationInfo, field_validator
+from pydantic import BaseModel, Field, StringConstraints, ValidationInfo, field_validator
 
 from aml_agent.bank.db import cents_to_decimal
 
@@ -53,6 +54,15 @@ class SearchTransactionsArgs(BaseModel):
         if start_date and end_date < start_date:
             raise ValueError(f"end_date must be on or after start_date ({start_date})")
         return end_date
+
+
+class CounterpartyProfileArgs(BaseModel):
+    # Stripped before the length check: a blank name would be "contained" in every known name.
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)] = Field(
+        description="Counterparty name exactly as it appears in a transaction or the alert, "
+        "e.g. 'Meridian Holdings Ltd'.",
+    )
+    limit: int = Field(default=20, ge=1, le=100, description="Maximum customers to return.")
 
 
 def _to_json(payload: dict) -> str:
@@ -155,6 +165,70 @@ def build_tools(conn: sqlite3.Connection) -> list[BaseTool]:
             )
         return _to_json(payload)
 
+    def get_counterparty_profile(name: str, limit: int = 20) -> str:
+        # Models sometimes emit non-breaking or doubled spaces; the name is the same either way.
+        name = " ".join(name.split())
+        record = conn.execute("SELECT * FROM counterparties WHERE name = ?", (name,)).fetchone()
+        matched = conn.execute(
+            "SELECT COUNT(DISTINCT customer_id) FROM transactions WHERE counterparty = ?", (name,)
+        ).fetchone()[0]
+        if record is None and matched == 0:
+            known = [row["name"] for row in conn.execute("SELECT name FROM counterparties")]
+            contains = [k for k in known if name.casefold() in k.casefold()]
+            similar = difflib.get_close_matches(name, known, n=5)
+            suggestions = list(dict.fromkeys(contains + similar))[:5]
+            hint = (
+                f"Did you mean: {', '.join(map(repr, suggestions))}? Retry with the exact name."
+                if suggestions
+                else "Copy the name exactly as it appears in a transaction's counterparty field."
+            )
+            raise ToolException(f"No counterparty named {name!r}. {hint}")
+
+        customers = conn.execute(
+            "SELECT t.customer_id, c.name, COUNT(*) AS transactions, "
+            "SUM(t.amount_cents) AS total_cents, GROUP_CONCAT(DISTINCT t.type) AS types, "
+            "MIN(t.date) AS first_date, MAX(t.date) AS last_date "
+            "FROM transactions t JOIN customers c USING (customer_id) "
+            "WHERE t.counterparty = ? GROUP BY t.customer_id "
+            "ORDER BY total_cents DESC, t.customer_id LIMIT ?",
+            (name, limit),
+        ).fetchall()
+
+        notes = []
+        if record is None:
+            notes.append(
+                "No record on file for this counterparty (kind, country and notes unknown), "
+                "but our customers below transacted with it."
+            )
+        if matched > limit:
+            notes.append(
+                f"Showing the {limit} largest of {matched} customers by total. "
+                "Raise limit to see more."
+            )
+
+        payload = {
+            "name": name,
+            "kind": record["kind"] if record else None,
+            "country": record["country"] if record else None,
+            "notes": record["notes"] if record else None,
+            "customers_matched": matched,
+            "our_customers_who_transacted": [
+                {
+                    "customer_id": row["customer_id"],
+                    "customer_name": row["name"],
+                    "transactions": row["transactions"],
+                    "total_amount": cents_to_decimal(row["total_cents"]),
+                    "types": sorted(row["types"].split(",")),
+                    "first_date": row["first_date"],
+                    "last_date": row["last_date"],
+                }
+                for row in customers
+            ],
+        }
+        if notes:
+            payload["note"] = " ".join(notes)
+        return _to_json(payload)
+
     return [
         StructuredTool.from_function(
             get_customer_profile,
@@ -178,6 +252,20 @@ def build_tools(conn: sqlite3.Connection) -> list[BaseTool]:
                 "types=['wire_out'] to see where money went."
             ),
             args_schema=SearchTransactionsArgs,
+            handle_tool_error=True,
+        ),
+        StructuredTool.from_function(
+            get_counterparty_profile,
+            name="get_counterparty_profile",
+            description=(
+                "Look up a person or company that our customers send money to or receive it "
+                "from. Returns what the bank knows about it (individual or business, country, "
+                "notes) and how many of our customers transacted with it, listing them largest "
+                "total first with their number of transactions, total in USD, transaction "
+                "types, and first and last dates. Use it to follow the money: a counterparty "
+                "that several unrelated customers pay is a strong lead."
+            ),
+            args_schema=CounterpartyProfileArgs,
             handle_tool_error=True,
         ),
     ]

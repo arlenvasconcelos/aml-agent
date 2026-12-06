@@ -6,11 +6,11 @@ from langgraph.graph import START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode
 
 
-def call(tools, name, **args) -> dict:
+def call(tools, name, /, **args) -> dict:
     return json.loads(tools[name].invoke(args))
 
 
-def model_sees(tools, name, **args) -> str:
+def model_sees(tools, name, /, **args) -> str:
     """Run a tool call through ToolNode, as the agent loop does; return what the model reads."""
     graph = StateGraph(MessagesState)
     graph.add_node("tools", ToolNode(list(tools.values())))
@@ -70,3 +70,84 @@ def test_unknown_customer_is_an_actionable_message_not_a_crash(tools):
 def test_bad_arguments_come_back_to_the_model(tools, args, expected):
     content = model_sees(tools, "search_transactions", customer_id="C-1042", **args)
     assert expected in content
+
+
+def test_counterparty_profile_lists_every_customer_with_totals(tools):
+    profile = call(tools, "get_counterparty_profile", name="Baltic Horizon Trading OU")
+    assert profile["country"] == "EE"
+    assert profile["our_customers_who_transacted"] == [
+        {
+            "customer_id": "C-3315",
+            "customer_name": "Priya Nair",
+            "transactions": 1,
+            "total_amount": "37200.00",
+            "types": ["wire_out"],
+            "first_date": "2026-11-20",
+            "last_date": "2026-11-20",
+        },
+        {
+            "customer_id": "C-3402",
+            "customer_name": "Jonas Weber",
+            "transactions": 1,
+            "total_amount": "14800.00",
+            "types": ["wire_out"],
+            "first_date": "2026-11-12",
+            "last_date": "2026-11-12",
+        },
+    ]
+
+
+@pytest.mark.parametrize(
+    "name", ["Baltic\xa0Horizon\xa0Trading\xa0OU", "Baltic Horizon  Trading OU "]
+)
+def test_counterparty_name_ignores_whitespace_variants(tools, name):
+    profile = call(tools, "get_counterparty_profile", name=name)
+    assert profile["name"] == "Baltic Horizon Trading OU"
+    assert len(profile["our_customers_who_transacted"]) == 2
+
+
+def test_counterparty_totals_add_up_across_many_transactions(tools):
+    profile = call(tools, "get_counterparty_profile", name="Raj & Meera Nair")
+    [customer] = profile["our_customers_who_transacted"]
+    assert customer["transactions"] == 4
+    assert customer["total_amount"] == "4800.00"
+    assert (customer["first_date"], customer["last_date"]) == ("2026-08-03", "2026-11-03")
+
+
+@pytest.mark.parametrize(
+    "name, expected",
+    [
+        ("Baltic Horizon", "'Baltic Horizon Trading OU'"),
+        ("meridian", "'Meridian Holdings Ltd'"),
+        ("Zzz Nothing Alike", "Copy the name exactly"),
+    ],
+)
+def test_unknown_counterparty_suggests_close_matches_to_the_model(tools, name, expected):
+    content = model_sees(tools, "get_counterparty_profile", name=name)
+    assert f"No counterparty named {name!r}" in content
+    assert expected in content
+
+
+def test_counterparty_without_a_record_still_lists_who_transacted(tools):
+    profile = call(tools, "get_counterparty_profile", name="Oakridge Property Mgmt")
+    assert profile["kind"] is None
+    assert "No record on file" in profile["note"]
+    assert profile["customers_matched"] == 2
+    assert [
+        (c["customer_id"], c["transactions"], c["total_amount"])
+        for c in profile["our_customers_who_transacted"]
+    ] == [("C-1042", 4, "5800.00"), ("C-3402", 4, "4400.00")]
+
+
+def test_counterparty_customer_list_truncates_with_a_note(tools):
+    profile = call(tools, "get_counterparty_profile", name="Baltic Horizon Trading OU", limit=1)
+    assert profile["customers_matched"] == 2
+    assert [c["customer_id"] for c in profile["our_customers_who_transacted"]] == ["C-3315"]
+    assert "Showing the 1 largest of 2 customers" in profile["note"]
+
+
+@pytest.mark.parametrize("name", ["", "   "])
+def test_blank_counterparty_name_is_rejected_without_suggestions(tools, name):
+    content = model_sees(tools, "get_counterparty_profile", name=name)
+    assert "name" in content
+    assert "Did you mean" not in content
