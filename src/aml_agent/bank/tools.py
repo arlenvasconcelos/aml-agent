@@ -26,6 +26,10 @@ CUSTOMER_ID = Field(
 )
 
 
+# Stripped before the length check: a blank name would be "contained" in every known name.
+CounterpartyName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
 class CustomerProfileArgs(BaseModel):
     customer_id: str = CUSTOMER_ID
 
@@ -37,8 +41,10 @@ class SearchTransactionsArgs(BaseModel):
     types: list[TxnType] | None = Field(
         default=None, description="Only these transaction types. Omit for all types."
     )
-    counterparty: str | None = Field(
-        default=None, description="Only transactions with this exact counterparty name."
+    counterparty: CounterpartyName | None = Field(
+        default=None,
+        description="Only transactions with this exact counterparty name. "
+        "Omit for all counterparties.",
     )
     min_amount: Decimal | None = Field(
         default=None, ge=0, description="Only transactions of at least this many USD."
@@ -57,8 +63,7 @@ class SearchTransactionsArgs(BaseModel):
 
 
 class CounterpartyProfileArgs(BaseModel):
-    # Stripped before the length check: a blank name would be "contained" in every known name.
-    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)] = Field(
+    name: CounterpartyName = Field(
         description="Counterparty name exactly as it appears in a transaction or the alert, "
         "e.g. 'Meridian Holdings Ltd'.",
     )
@@ -81,6 +86,29 @@ def build_tools(conn: sqlite3.Connection) -> list[BaseTool]:
                 f"No customer with ID {customer_id!r}. Copy the customer ID exactly from the alert."
             )
         return row
+
+    def _require_counterparty(name: str) -> str:
+        """Return the normalized name, or raise with suggestions if the bank has never seen it."""
+        # Models sometimes emit non-breaking or doubled spaces; the name is the same either way.
+        name = " ".join(name.split())
+        known = [
+            row[0]
+            for row in conn.execute(
+                "SELECT name FROM counterparties UNION "
+                "SELECT DISTINCT counterparty FROM transactions WHERE counterparty IS NOT NULL"
+            )
+        ]
+        if name in known:
+            return name
+        contains = [k for k in known if name.casefold() in k.casefold()]
+        similar = difflib.get_close_matches(name, known, n=5)
+        suggestions = list(dict.fromkeys(contains + similar))[:5]
+        hint = (
+            f"Did you mean: {', '.join(map(repr, suggestions))}? Retry with the exact name."
+            if suggestions
+            else "Copy the name exactly as it appears in a transaction's counterparty field."
+        )
+        raise ToolException(f"No counterparty named {name!r}. {hint}")
 
     def get_customer_profile(customer_id: str) -> str:
         customer = _require_customer(customer_id)
@@ -129,9 +157,9 @@ def build_tools(conn: sqlite3.Connection) -> list[BaseTool]:
         if types:
             sql += f" AND type IN ({', '.join('?' * len(types))})"
             params += types
-        if counterparty:
+        if counterparty is not None:
             sql += " AND counterparty = ?"
-            params.append(counterparty)
+            params.append(_require_counterparty(counterparty))
         if min_amount is not None:
             sql += " AND amount_cents >= ?"
             params.append(int(min_amount * 100))
@@ -166,23 +194,11 @@ def build_tools(conn: sqlite3.Connection) -> list[BaseTool]:
         return _to_json(payload)
 
     def get_counterparty_profile(name: str, limit: int = 20) -> str:
-        # Models sometimes emit non-breaking or doubled spaces; the name is the same either way.
-        name = " ".join(name.split())
+        name = _require_counterparty(name)
         record = conn.execute("SELECT * FROM counterparties WHERE name = ?", (name,)).fetchone()
         matched = conn.execute(
             "SELECT COUNT(DISTINCT customer_id) FROM transactions WHERE counterparty = ?", (name,)
         ).fetchone()[0]
-        if record is None and matched == 0:
-            known = [row["name"] for row in conn.execute("SELECT name FROM counterparties")]
-            contains = [k for k in known if name.casefold() in k.casefold()]
-            similar = difflib.get_close_matches(name, known, n=5)
-            suggestions = list(dict.fromkeys(contains + similar))[:5]
-            hint = (
-                f"Did you mean: {', '.join(map(repr, suggestions))}? Retry with the exact name."
-                if suggestions
-                else "Copy the name exactly as it appears in a transaction's counterparty field."
-            )
-            raise ToolException(f"No counterparty named {name!r}. {hint}")
 
         customers = conn.execute(
             "SELECT t.customer_id, c.name, COUNT(*) AS transactions, "

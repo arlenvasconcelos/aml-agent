@@ -55,6 +55,42 @@ def test_search_truncates_with_a_note(tools):
     assert "Narrow the date range" in result["note"]
 
 
+def test_search_by_counterparty_normalizes_the_name(tools):
+    result = call(
+        tools,
+        "search_transactions",
+        customer_id="C-1042",
+        start_date="2026-11-01",
+        end_date="2026-11-30",
+        counterparty="Meridian\xa0Holdings  Ltd",
+    )
+    assert [(t["date"], t["amount"]) for t in result["transactions"]] == [
+        ("2026-11-26", "27500.00")
+    ]
+
+
+@pytest.mark.parametrize(
+    "counterparty, expected",
+    [
+        ("any", "No counterparty named 'any'"),
+        ("Oakridge", "'Oakridge Property Mgmt'"),
+    ],
+)
+def test_search_rejects_unknown_counterparty_instead_of_matching_nothing(
+    tools, counterparty, expected
+):
+    content = model_sees(
+        tools,
+        "search_transactions",
+        customer_id="C-3315",
+        start_date="2026-11-14",
+        end_date="2026-11-21",
+        counterparty=counterparty,
+    )
+    assert expected in content
+    assert "matched" not in content
+
+
 def test_unknown_customer_is_an_actionable_message_not_a_crash(tools):
     content = model_sees(tools, "get_customer_profile", customer_id="C-9999")
     assert "No customer with ID 'C-9999'" in content

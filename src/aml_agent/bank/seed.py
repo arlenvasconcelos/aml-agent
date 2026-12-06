@@ -60,6 +60,7 @@ def _salaried_background(
         if day.weekday() == 4 and (day - HISTORY_START).days % 14 < 7:
             bank.txns.append(Txn(customer_id, day, "ach_in", pay, employer, memo="Payroll"))
         if day.day == 1:
+            # Deliberately has no counterparties record: tests rely on one unrecorded payee.
             bank.txns.append(Txn(customer_id, day, "ach_out", rent, "Oakridge Property Mgmt"))
         if rng.random() < 0.4:
             amount = round(rng.uniform(12, 180), 2)
