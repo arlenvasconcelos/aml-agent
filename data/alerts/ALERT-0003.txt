@@ -1,0 +1,15 @@
+ALERT-0003  |  Generated 2026-11-28 06:00 by TM engine v4
+Rule: RAPID_MOVEMENT_3D — at least 80% of incoming funds sent out within 3 days
+
+Customer: C-3315 (Priya Nair), retail checking, risk rating LOW
+Account: ****5120
+
+Triggering transactions:
+  2026-11-17  Wire in   from Tomas Reyes                 $9,800.00
+  2026-11-17  Wire in   from Alina Petrova               $9,500.00
+  2026-11-18  Wire in   from Kevin O'Brien               $9,900.00
+  2026-11-19  Wire in   from Sun Li                      $9,200.00
+  2026-11-20  Wire out  to Baltic Horizon Trading OU     $37,200.00
+
+Notes: Customer opened account 2025-09. First wires on this account.
+Filing clock: SAR decision due by 2026-12-28.

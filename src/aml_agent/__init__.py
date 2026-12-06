@@ -2,9 +2,25 @@ import sys
 import time
 from pathlib import Path
 
+from langchain_core.messages import AIMessage, AnyMessage, ToolMessage
+
+from aml_agent.bank.db import connect
+from aml_agent.bank.tools import build_tools
 from aml_agent.config import Settings
+from aml_agent.evidence import build_evidence_graph, gather_evidence
 from aml_agent.llm import get_chat_model
 from aml_agent.triage import triage_alert
+
+
+def print_trace(messages: list[AnyMessage]) -> None:
+    """Show each tool call the agent made, then its final summary."""
+    for message in messages:
+        if isinstance(message, AIMessage) and message.tool_calls:
+            for call in message.tool_calls:
+                print(f"  → {call['name']}({call['args']})", file=sys.stderr)
+        elif isinstance(message, ToolMessage):
+            print(f"    ← {len(message.content)} chars", file=sys.stderr)
+    print("\n" + messages[-1].content)
 
 
 def main() -> None:
@@ -17,7 +33,10 @@ def main() -> None:
 
     started = time.perf_counter()
     triage = triage_alert(alert_text, llm)
-    elapsed = time.perf_counter() - started
-
     print(triage.model_dump_json(indent=2))
-    print(f"\n[{settings.llm_model} · {elapsed:.1f}s]", file=sys.stderr)
+
+    graph = build_evidence_graph(llm, build_tools(connect()))
+    print("\nGathering evidence:", file=sys.stderr)
+    print_trace(gather_evidence(graph, triage))
+
+    print(f"\n[{settings.llm_model} · {time.perf_counter() - started:.1f}s]", file=sys.stderr)

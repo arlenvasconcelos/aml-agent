@@ -15,6 +15,8 @@ def get_chat_model(settings: Settings | None = None) -> BaseChatModel:
                 model=settings.llm_model,
                 base_url=settings.ollama_base_url,
                 temperature=settings.llm_temperature,
+                num_predict=settings.llm_max_tokens,
+                client_kwargs={"timeout": settings.llm_timeout_seconds},
             )
 
     raise ValueError(f"Unsupported LLM provider: {settings.llm_provider}")

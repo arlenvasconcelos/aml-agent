@@ -74,5 +74,7 @@ def test_schema_rejects_invalid_llm_output(field, bad_value):
 
 
 def test_model_comes_from_settings():
-    llm = get_chat_model(Settings(llm_model="qwen3.8:27b"))
+    llm = get_chat_model(Settings(llm_model="qwen3.8:27b", llm_max_tokens=512))
     assert llm.model == "qwen3.8:27b"
+    assert llm.num_predict == 512
+    assert llm.temperature is None

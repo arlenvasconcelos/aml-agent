@@ -5,7 +5,8 @@ from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, BeforeValidator, Field, computed_field
 
-# Only unambiguous US formats: "9400", "9400.5", "$9,400.00". Anything else ("9.400,00") is rejected.
+# Only unambiguous US formats: "9400", "9400.5", "$9,400.00".
+# Anything else ("9.400,00") is rejected.
 _US_AMOUNT = re.compile(r"\$?(\d{1,3}(,\d{3})*|\d+)(\.\d{1,2})?")
 
 
@@ -19,7 +20,8 @@ def _normalize_amount(value: object) -> object:
     return value
 
 
-# decimal_places=2 rejects sub-cent values first, so this only pads ("9400" -> "9400.00"), never rounds.
+# decimal_places=2 rejects sub-cent values first,
+# so this only pads ("9400" -> "9400.00"), never rounds.
 Amount = Annotated[
     Decimal,
     BeforeValidator(_normalize_amount),

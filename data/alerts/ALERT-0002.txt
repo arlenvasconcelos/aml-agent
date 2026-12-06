@@ -1,0 +1,13 @@
+ALERT-0002  |  Generated 2026-11-28 06:00 by TM engine v4
+Rule: CASH_STRUCTURING_7D — 3+ cash deposits between $8,000 and $9,999.99 within 7 days
+
+Customer: C-2077 (Marco's Pizzeria LLC), business checking, risk rating LOW
+Account: ****3307
+
+Triggering transactions:
+  2026-11-19  Cash deposit  Branch 007   $8,310.13
+  2026-11-23  Cash deposit  Branch 007   $8,338.99
+  2026-11-26  Cash deposit  Branch 007   $8,362.03
+
+Notes: Prior case on this customer for a similar rule.
+Filing clock: SAR decision due by 2026-12-28.
