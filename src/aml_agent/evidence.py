@@ -25,6 +25,8 @@ Your job is to collect facts, not to decide the outcome.
 Then write an evidence summary: a bullet list of facts. After each fact, cite where it came from,
 e.g. (search_transactions, 2026-11-21). Never state a fact you did not get from a tool."""
 
+MAX_TOOL_ROUNDS = 6
+
 BUDGET_EXHAUSTED = (
     "Tool budget used up. Do not request more tools. "
     "Write the evidence summary now, using only what you have gathered."
@@ -37,7 +39,7 @@ class EvidenceState(TypedDict):
 
 
 def build_evidence_graph(
-    llm: BaseChatModel, tools: Sequence[BaseTool], max_tool_rounds: int = 6
+    llm: BaseChatModel, tools: Sequence[BaseTool], max_tool_rounds: int = MAX_TOOL_ROUNDS
 ) -> CompiledStateGraph:
     """An agent loop: the model calls tools until it is done or the budget runs out."""
     llm_with_tools = llm.bind_tools(tools)

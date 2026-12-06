@@ -15,3 +15,5 @@ class Settings(BaseSettings):
     llm_max_tokens: int = 4096
     llm_timeout_seconds: float = 180
     ollama_base_url: str = "http://localhost:11434"
+    # A different model from the agent's, so no model grades its own writing.
+    judge_model: str = "qwen3:30b"

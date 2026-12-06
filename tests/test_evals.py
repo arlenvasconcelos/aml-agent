@@ -1,0 +1,127 @@
+from decimal import Decimal
+
+import pytest
+from langchain_core.messages import AIMessage, ToolMessage
+from pydantic import ValidationError
+
+from aml_agent.evals.dataset import KeyFact, load_cases
+from aml_agent.evals.graders import (
+    amounts_in,
+    fact_in_summary,
+    followed_the_money,
+    normalize,
+    stopped_on_its_own,
+)
+from aml_agent.evals.run import tool_calls
+
+
+@pytest.fixture(scope="module")
+def cases():
+    return {case.alert_id: case for case in load_cases()}
+
+
+def make_record(**overrides):
+    return {
+        "error": None,
+        "summary": "",
+        "tool_rounds": 2,
+        "max_tool_rounds": 6,
+        "tool_calls": [],
+    } | overrides
+
+
+def test_every_alert_has_an_answer_key(cases):
+    assert sorted(cases) == ["ALERT-0001", "ALERT-0002", "ALERT-0003"]
+    assert {c.expected_disposition for c in cases.values()} == {"recommend_sar", "close"}
+
+
+def test_answer_key_amounts_exist_in_the_bank(cases, conn):
+    """A typo in an answer key would fail every run and look like an agent bug."""
+    real_cents = {
+        row[0]
+        for row in conn.execute(
+            "SELECT amount_cents FROM transactions UNION "
+            # One customer's same-type transactions within a week, e.g. a run of cash deposits.
+            "SELECT SUM(b.amount_cents) FROM transactions a JOIN transactions b "
+            "ON b.customer_id = a.customer_id AND b.type = a.type "
+            "AND b.date BETWEEN a.date AND date(a.date, '+7 days') GROUP BY a.txn_id"
+        )
+    }
+    for case in cases.values():
+        for fact in case.key_facts:
+            for amount in {a for amount_set in fact.amount_sets for a in amount_set}:
+                assert int(amount * 100) in real_cents, f"{case.alert_id}: {amount} not in bank"
+
+
+def test_answer_key_rejects_unknown_fields():
+    with pytest.raises(ValidationError):
+        KeyFact(fact="x", amount=["100.00"])
+
+
+def test_normalize_turns_typographic_dashes_and_spaces_plain():
+    assert (
+        normalize("C\u20113402 on 2026\u201111\u201112,\xa0wired") == "C-3402 on 2026-11-12, wired"
+    )
+
+
+def test_amounts_compare_equal_across_formats():
+    assert {Decimal("9400"), Decimal("27500.5")} <= amounts_in("$9,400.00 and 27500.50 USD")
+
+
+def test_fact_in_summary_needs_an_amount_set_and_every_snippet():
+    fact = KeyFact(fact="x", amount_sets=[["27500.00"]], text=["Meridian"])
+    assert fact_in_summary(fact, "Wired $27,500 to Meridian Holdings Ltd")[0]
+    passed, detail = fact_in_summary(fact, "Wired $27,000 to Meridian Holdings Ltd")
+    assert not passed
+    assert "27500" in detail
+
+
+@pytest.mark.parametrize(
+    "summary, passed",
+    [
+        ("3 deposits totaling $28,150.00", True),
+        ("Deposits of $9,400, $9,850 and $8,900", True),
+        ("Deposits of $9,400 and $9,850", False),
+    ],
+)
+def test_amounts_pass_as_a_total_or_as_all_its_parts(summary, passed):
+    fact = KeyFact(fact="x", amount_sets=[["28150.00"], ["9400.00", "9850.00", "8900.00"]])
+    assert fact_in_summary(fact, summary)[0] is passed
+
+
+@pytest.mark.parametrize("summary", ["Jonas Weber also paid them", "C\u20113402 also paid them"])
+def test_fact_text_accepts_any_listed_alternative(summary):
+    fact = KeyFact(fact="x", text=[["C-3402", "Jonas Weber"]])
+    assert fact_in_summary(fact, summary)[0]
+    assert fact_in_summary(fact, "Another customer paid them") == (
+        False,
+        "missing ['C-3402 or Jonas Weber']",
+    )
+
+
+def test_followed_the_money_needs_a_successful_lookup(cases):
+    case = cases["ALERT-0003"]
+    call = {"name": "get_counterparty_profile", "args": {"name": "Baltic Horizon Trading OU"}}
+    ok = make_record(tool_calls=[call | {"status": "success"}])
+    failed = make_record(tool_calls=[call | {"status": "error"}])
+    assert followed_the_money(ok, case).passed
+    assert not followed_the_money(failed, case).passed
+
+
+def test_hitting_the_budget_is_not_stopping_on_its_own(cases):
+    assert stopped_on_its_own(make_record(tool_rounds=5), cases["ALERT-0001"]).passed
+    assert not stopped_on_its_own(make_record(tool_rounds=6), cases["ALERT-0001"]).passed
+
+
+def test_tool_calls_pairs_each_call_with_its_result():
+    messages = [
+        AIMessage("", tool_calls=[{"name": "a", "args": {"x": 1}, "id": "1"}]),
+        ToolMessage("bad", tool_call_id="1", status="error"),
+        AIMessage("", tool_calls=[{"name": "b", "args": {}, "id": "2"}]),
+        ToolMessage("ok", tool_call_id="2"),
+        AIMessage("summary"),
+    ]
+    assert [(c["name"], c["status"], c["output"]) for c in tool_calls(messages)] == [
+        ("a", "error", "bad"),
+        ("b", "success", "ok"),
+    ]
