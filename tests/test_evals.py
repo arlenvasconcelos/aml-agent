@@ -4,6 +4,7 @@ import pytest
 from langchain_core.messages import AIMessage, ToolMessage
 from pydantic import ValidationError
 
+from aml_agent.evals.agreement import agreement, rate
 from aml_agent.evals.dataset import KeyFact, load_cases
 from aml_agent.evals.graders import (
     amounts_in,
@@ -204,3 +205,59 @@ def test_stratified_sample_takes_up_to_half_fails():
 
     many_fails = [{"run": i, "passed": i >= 20} for i in range(30)]
     assert sum(not c["passed"] for c in stratified_sample(many_fails, 10)) == 5
+
+
+def make_label(run, passed):
+    return {
+        "alert_id": "ALERT-0001",
+        "run": run,
+        "check": "fact 3",
+        "fact": "F",
+        "passed": passed,
+        "reason": "why",
+    }
+
+
+def make_graded(verdicts):
+    """verdicts: {run: judge passed?}, all for ALERT-0001 fact 3."""
+    return [
+        {
+            "alert_id": "ALERT-0001",
+            "run": run,
+            "judge_model": "judge-x",
+            "grades": [
+                {"check": "fact 3", "passed": passed, "grader": "judge", "detail": "said so"}
+            ],
+        }
+        for run, passed in verdicts.items()
+    ]
+
+
+LABELS = [make_label(1, True), make_label(2, True), make_label(3, False), make_label(4, False)]
+
+
+def test_a_perfect_judge_agrees_on_everything():
+    result = agreement(LABELS, make_graded({1: True, 2: True, 3: False, 4: False}))
+    assert (result.agree_on_pass, result.your_passes) == (2, 2)
+    assert (result.agree_on_fail, result.your_fails) == (2, 2)
+    assert result.disagreements == []
+
+
+def test_an_always_pass_judge_has_a_tnr_of_zero():
+    result = agreement(LABELS, make_graded({1: True, 2: True, 3: True, 4: True}))
+    assert rate(result.agree_on_pass, result.your_passes, "passes") == "2/2 (100%)"
+    assert rate(result.agree_on_fail, result.your_fails, "fails") == "0/2 (0%)"
+    assert [d["run"] for d in result.disagreements] == [3, 4]
+    assert result.disagreements[0]["judge_reasoning"] == "said so"
+
+
+def test_labels_without_a_matching_grade_are_skipped():
+    result = agreement(LABELS + [make_label(99, False)], make_graded({1: True, 3: False}))
+    assert (result.your_passes, result.your_fails) == (1, 1)
+
+
+def test_tnr_without_labeled_fails_is_not_a_number():
+    result = agreement([make_label(1, True)], make_graded({1: True}))
+    assert rate(result.agree_on_fail, result.your_fails, "fails") == (
+        "can't be measured: you labeled no fails"
+    )
