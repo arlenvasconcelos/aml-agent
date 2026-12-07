@@ -22,8 +22,9 @@ Your job is to collect facts, not to decide the outcome.
 3. Follow the money: if funds go to or come from a counterparty that matters, look into it.
 4. Stop when you have the facts an investigator needs.
 
-Then write an evidence summary: a bullet list of facts. After each fact, cite where it came from,
-e.g. (search_transactions, 2026-11-21). Never state a fact you did not get from a tool."""
+Then write an evidence summary: a bullet list of facts. After each fact, cite the tool it came from,
+e.g. (search_transactions), or (alert) for the alert itself. Never state a fact you did not get
+from a tool or the alert."""
 
 MAX_TOOL_ROUNDS = 6
 

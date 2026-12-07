@@ -9,6 +9,7 @@ from aml_agent.evals.graders import (
     amounts_in,
     fact_in_summary,
     followed_the_money,
+    grounded,
     normalize,
     stopped_on_its_own,
 )
@@ -111,6 +112,39 @@ def test_followed_the_money_needs_a_successful_lookup(cases):
 def test_hitting_the_budget_is_not_stopping_on_its_own(cases):
     assert stopped_on_its_own(make_record(tool_rounds=5), cases["ALERT-0001"]).passed
     assert not stopped_on_its_own(make_record(tool_rounds=6), cases["ALERT-0001"]).passed
+
+
+SEARCH_OUTPUT = '{"period": "2026-11-15 to 2026-11-30", "transactions": [{"date": "2026-11-26"}]}'
+
+
+def test_grounded_flags_a_date_no_source_contains(cases):
+    record = make_record(
+        summary="Payroll arrived on 2026-12-11; wire out on 2026-11-26; deposit on 2026-11-21.",
+        tool_calls=[{"name": "search_transactions", "status": "success", "output": SEARCH_OUTPUT}],
+    )
+    grade = grounded(record, cases["ALERT-0001"])
+    assert not grade.passed
+    assert grade.detail == "dates not in alert or tools: ['2026-12-11']"
+
+
+def test_grounded_passes_when_every_date_has_a_source(cases):
+    record = make_record(
+        summary="Between 2026-11-15 and 2026-11-30: deposit on 2026-11-21 (alert), "
+        "wire out on 2026-11-26 (search_transactions).",
+        tool_calls=[{"name": "search_transactions", "status": "success", "output": SEARCH_OUTPUT}],
+    )
+    assert grounded(record, cases["ALERT-0001"]).passed
+
+
+def test_grounded_reads_non_breaking_hyphens_and_ignores_failed_tools(cases):
+    ok = {"name": "search_transactions", "status": "success", "output": SEARCH_OUTPUT}
+    failed = {"name": "search_transactions", "status": "error", "output": "2026-12-01 invalid"}
+    record = make_record(summary="Wire on 2026‑11‑26.", tool_calls=[ok, failed])
+    assert grounded(record, cases["ALERT-0001"]).passed
+    record = make_record(summary="On 2026‑12‑01 and 2026‑12‑11.", tool_calls=[ok, failed])
+    assert grounded(record, cases["ALERT-0001"]).detail == (
+        "dates not in alert or tools: ['2026-12-01', '2026-12-11']"
+    )
 
 
 def test_tool_calls_pairs_each_call_with_its_result():

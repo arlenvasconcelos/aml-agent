@@ -21,6 +21,7 @@ class Grade:
 
 _DASHES = dict.fromkeys(map(ord, "\u2010\u2011\u2012\u2013\u2014\u2212"), "-")
 _AMOUNT = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?")
+_DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 
 
 def normalize(text: str) -> str:
@@ -54,6 +55,17 @@ def followed_the_money(record: Record, case: Case) -> Grade:
     return Grade("followed_the_money", not missing, detail=detail)
 
 
+def grounded(record: Record, case: Case) -> Grade:
+    """Every date in the summary must come from the alert or a successful tool output."""
+    sources = [case.alert_text] + [
+        call["output"] for call in record["tool_calls"] if call["status"] == "success"
+    ]
+    known = set(_DATE.findall(normalize(" ".join(sources))))
+    invented = sorted(set(_DATE.findall(normalize(record["summary"]))) - known)
+    detail = f"dates not in alert or tools: {invented}" if invented else ""
+    return Grade("grounded", not invented, detail=detail)
+
+
 def fact_in_summary(fact: KeyFact, summary: str) -> tuple[bool, str]:
     """Code check for a key fact: one full set of amounts and every text snippet appear."""
     summary = normalize(summary)
@@ -74,4 +86,5 @@ RUN_GRADERS: list[Callable[[Record, Case], Grade]] = [
     completed,
     stopped_on_its_own,
     followed_the_money,
+    grounded,
 ]
