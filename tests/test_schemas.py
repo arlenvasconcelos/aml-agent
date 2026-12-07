@@ -4,7 +4,7 @@ import pytest
 from pydantic import ValidationError
 
 from aml_agent.config import Settings
-from aml_agent.llm import get_chat_model
+from aml_agent.llm import get_chat_model, get_judge_model
 from aml_agent.schemas import AlertTriage, Transaction
 
 VALID = {
@@ -74,7 +74,37 @@ def test_schema_rejects_invalid_llm_output(field, bad_value):
 
 
 def test_model_comes_from_settings():
-    llm = get_chat_model(Settings(llm_model="qwen3.8:27b", llm_max_tokens=512))
+    settings = Settings(
+        _env_file=None, llm_provider="ollama", llm_model="qwen3.8:27b", llm_max_tokens=512
+    )
+    llm = get_chat_model(settings)
     assert llm.model == "qwen3.8:27b"
     assert llm.num_predict == 512
     assert llm.temperature is None
+
+
+def test_openai_model_uses_the_responses_api_and_the_key_from_settings():
+    settings = Settings(
+        _env_file=None, llm_provider="openai", llm_model="gpt-6-luna", openai_api_key="sk-test"
+    )
+    llm = get_chat_model(settings)
+    assert llm.model_name == "gpt-6-luna"
+    assert llm.use_responses_api
+    assert llm.openai_api_key.get_secret_value() == "sk-test"
+
+
+def test_openai_without_a_key_fails_loudly():
+    settings = Settings(_env_file=None, llm_provider="openai", openai_api_key=None)
+    with pytest.raises(ValueError, match="OPENAI_API_KEY"):
+        get_chat_model(settings)
+
+
+def test_judge_can_use_a_different_provider_than_the_agent():
+    settings = Settings(
+        _env_file=None,
+        llm_provider="ollama",
+        judge_provider="openai",
+        judge_model="gpt-6-luna",
+        openai_api_key="sk-test",
+    )
+    assert get_judge_model(settings).model_name == "gpt-6-luna"

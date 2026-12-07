@@ -25,9 +25,10 @@ from aml_agent.evals.graders import RUN_GRADERS, Grade, Record, fact_in_summary
 from aml_agent.evals.judge import judge_fact
 from aml_agent.evals.run import record_run
 from aml_agent.evidence import build_evidence_graph
-from aml_agent.llm import get_chat_model
+from aml_agent.llm import get_chat_model, get_judge_model
 
 RUNS_DIR = Path("evals/runs")
+JUDGE_ATTEMPTS = 3
 
 
 def run(cases: list[Case], runs: int, settings: Settings) -> Path:
@@ -59,14 +60,21 @@ def grade_fact(number: int, fact: KeyFact, record: Record, judge: BaseChatModel)
         return Grade(check, passed, "code", detail)
     if not record["summary"].strip():
         return Grade(check, False, "judge", "no summary to judge")
-    verdict = judge_fact(judge, fact.fact, record["summary"])
-    return Grade(check, verdict.passed, "judge", verdict.reasoning)
+    for _ in range(JUDGE_ATTEMPTS):
+        try:
+            verdict = judge_fact(judge, fact.fact, record["summary"])
+            return Grade(check, verdict.passed, "judge", verdict.reasoning)
+        # Broad on purpose: an empty reply, bad JSON, or a timeout from the judge must not
+        # abort the whole grading pass.
+        except Exception as exc:  # noqa: BLE001
+            error = f"{type(exc).__name__}: {exc}"
+    return Grade(check, False, "judge", f"JUDGE ERROR after {JUDGE_ATTEMPTS} attempts: {error}")
 
 
 def grade(path: Path, settings: Settings) -> list[dict[str, Any]]:
     records = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
     cases = {c.alert_id: c for c in load_cases(alert_ids=sorted({r["alert_id"] for r in records}))}
-    judge = get_chat_model(settings, model=settings.judge_model)
+    judge = get_judge_model(settings)
 
     graded = []
     for record in records:
