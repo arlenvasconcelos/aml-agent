@@ -6,8 +6,10 @@ and any totals are computed here, never by the model.
 
 import datetime as dt
 import difflib
+import functools
 import json
 import sqlite3
+import threading
 from collections import defaultdict
 from decimal import Decimal
 from typing import Annotated, Literal
@@ -76,6 +78,17 @@ def _to_json(payload: dict) -> str:
 
 def build_tools(conn: sqlite3.Connection) -> list[BaseTool]:
     """Create the tools bound to a database connection."""
+    # The model can ask for several tools in one round, and ToolNode runs them in threads.
+    # One sqlite3 connection is not safe to use from two threads at once.
+    lock = threading.Lock()
+
+    def one_at_a_time(tool_fn):
+        @functools.wraps(tool_fn)
+        def locked(*args, **kwargs):
+            with lock:
+                return tool_fn(*args, **kwargs)
+
+        return locked
 
     def _require_customer(customer_id: str) -> sqlite3.Row:
         row = conn.execute(
@@ -110,6 +123,7 @@ def build_tools(conn: sqlite3.Connection) -> list[BaseTool]:
         )
         raise ToolException(f"No counterparty named {name!r}. {hint}")
 
+    @one_at_a_time
     def get_customer_profile(customer_id: str) -> str:
         customer = _require_customer(customer_id)
         cases = conn.execute(
@@ -142,6 +156,7 @@ def build_tools(conn: sqlite3.Connection) -> list[BaseTool]:
             }
         )
 
+    @one_at_a_time
     def search_transactions(
         customer_id: str,
         start_date: dt.date,
@@ -193,6 +208,7 @@ def build_tools(conn: sqlite3.Connection) -> list[BaseTool]:
             )
         return _to_json(payload)
 
+    @one_at_a_time
     def get_counterparty_profile(name: str, limit: int = 20) -> str:
         name = _require_counterparty(name)
         record = conn.execute("SELECT * FROM counterparties WHERE name = ?", (name,)).fetchone()

@@ -1,4 +1,5 @@
 import json
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from langchain_core.messages import AIMessage
@@ -187,3 +188,18 @@ def test_blank_counterparty_name_is_rejected_without_suggestions(tools, name):
     content = model_sees(tools, "get_counterparty_profile", name=name)
     assert "name" in content
     assert "Did you mean" not in content
+
+
+def test_parallel_tool_calls_do_not_corrupt_each_other(tools):
+    # The model often asks for several tools in one round, and ToolNode runs them in threads.
+    profile = {"customer_id": "C-1042"}
+    window = {"customer_id": "C-1042", "start_date": "2026-11-14", "end_date": "2026-12-02"}
+    expected = (
+        call(tools, "get_customer_profile", **profile),
+        call(tools, "search_transactions", **window),
+    )
+    with ThreadPoolExecutor(2) as pool:
+        for _ in range(1000):
+            a = pool.submit(call, tools, "get_customer_profile", **profile)
+            b = pool.submit(call, tools, "search_transactions", **window)
+            assert (a.result(), b.result()) == expected
