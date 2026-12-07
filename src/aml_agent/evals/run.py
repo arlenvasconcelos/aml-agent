@@ -8,7 +8,7 @@ from langchain_core.messages import AIMessage, AnyMessage, ToolMessage
 from langgraph.graph.state import CompiledStateGraph
 
 from aml_agent.evals.dataset import Case
-from aml_agent.evidence import MAX_TOOL_ROUNDS, gather_evidence
+from aml_agent.evidence import MAX_TOOL_ROUNDS, WORKFLOW, gather_evidence
 from aml_agent.triage import triage_alert
 
 
@@ -23,6 +23,7 @@ def tool_calls(messages: list[AnyMessage]) -> list[dict[str, Any]]:
             result = results.get(call["id"])
             calls.append(
                 {
+                    "by": WORKFLOW if message.name == WORKFLOW else "model",
                     "name": call["name"],
                     "args": call["args"],
                     "status": result.status if result else "missing",
@@ -53,7 +54,7 @@ def record_run(
         record["triage"] = triage.model_dump(mode="json")
         messages = gather_evidence(graph, triage)
         record["tool_rounds"] = sum(
-            1 for m in messages if isinstance(m, AIMessage) and m.tool_calls
+            1 for m in messages if isinstance(m, AIMessage) and m.tool_calls and m.name != WORKFLOW
         )
         record["tool_calls"] = tool_calls(messages)
         record["summary"] = messages[-1].content

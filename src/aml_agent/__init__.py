@@ -7,7 +7,7 @@ from langchain_core.messages import AIMessage, AnyMessage, ToolMessage
 from aml_agent.bank.db import connect
 from aml_agent.bank.tools import build_tools
 from aml_agent.config import Settings
-from aml_agent.evidence import build_evidence_graph, gather_evidence
+from aml_agent.evidence import WORKFLOW, build_evidence_graph, gather_evidence
 from aml_agent.llm import get_chat_model
 from aml_agent.triage import triage_alert
 
@@ -16,8 +16,9 @@ def print_trace(messages: list[AnyMessage]) -> None:
     """Show each tool call the agent made, then its final summary."""
     for message in messages:
         if isinstance(message, AIMessage) and message.tool_calls:
+            by = " (workflow)" if message.name == WORKFLOW else ""
             for call in message.tool_calls:
-                print(f"  → {call['name']}({call['args']})", file=sys.stderr)
+                print(f"  → {call['name']}({call['args']}){by}", file=sys.stderr)
         elif isinstance(message, ToolMessage):
             print(f"    ← {len(message.content)} chars", file=sys.stderr)
     print("\n" + messages[-1].content)
