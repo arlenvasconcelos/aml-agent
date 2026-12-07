@@ -21,7 +21,7 @@ def print_trace(messages: list[AnyMessage]) -> None:
                 print(f"  → {call['name']}({call['args']}){by}", file=sys.stderr)
         elif isinstance(message, ToolMessage):
             print(f"    ← {len(message.content)} chars", file=sys.stderr)
-    print("\n" + messages[-1].content)
+    print("\n" + messages[-1].text)
 
 
 def main() -> None:

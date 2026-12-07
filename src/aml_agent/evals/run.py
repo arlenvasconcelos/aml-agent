@@ -57,7 +57,7 @@ def record_run(
             1 for m in messages if isinstance(m, AIMessage) and m.tool_calls and m.name != WORKFLOW
         )
         record["tool_calls"] = tool_calls(messages)
-        record["summary"] = messages[-1].content
+        record["summary"] = messages[-1].text
     # Broad on purpose: a timeout or a malformed model reply is a failed run to grade,
     # not a reason to abort the remaining runs.
     except Exception as exc:  # noqa: BLE001
