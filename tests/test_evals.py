@@ -69,6 +69,11 @@ def test_amounts_compare_equal_across_formats():
     assert {Decimal("9400"), Decimal("27500.5")} <= amounts_in("$9,400.00 and 27500.50 USD")
 
 
+def test_amounts_read_typographic_thousands_spaces_but_not_plain_ones():
+    assert Decimal("38400") in amounts_in("totalling $38\u202f400.00")
+    assert Decimal("4400") not in amounts_in("4 400-dollar deposits")
+
+
 def test_fact_in_summary_needs_an_amount_set_and_every_snippet():
     fact = KeyFact(fact="x", amount_sets=[["27500.00"]], text=["Meridian"])
     assert fact_in_summary(fact, "Wired $27,500 to Meridian Holdings Ltd")[0]

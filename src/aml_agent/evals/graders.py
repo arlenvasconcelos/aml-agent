@@ -22,6 +22,7 @@ class Grade:
 _DASHES = dict.fromkeys(map(ord, "\u2010\u2011\u2012\u2013\u2014\u2212"), "-")
 _AMOUNT = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?")
 _DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
+_SPACE_SEPARATOR = re.compile(r"(?<=\d)[\u00a0\u2009\u202f](?=\d{3}\b)")
 
 
 def normalize(text: str) -> str:
@@ -31,6 +32,8 @@ def normalize(text: str) -> str:
 
 def amounts_in(text: str) -> set[Decimal]:
     """Every number in the text, so '$9,400', '9400' and '9400.00' all compare equal."""
+    # Some models group thousands with a narrow or non-breaking space: '$38 400.00'.
+    text = _SPACE_SEPARATOR.sub("", text)
     return {Decimal(match.replace(",", "")) for match in _AMOUNT.findall(normalize(text))}
 
 
@@ -68,8 +71,8 @@ def grounded(record: Record, case: Case) -> Grade:
 
 def fact_in_summary(fact: KeyFact, summary: str) -> tuple[bool, str]:
     """Code check for a key fact: one full set of amounts and every text snippet appear."""
-    summary = normalize(summary)
     found = amounts_in(summary)
+    summary = normalize(summary)
     missing_amounts = []
     if fact.amount_sets and not any(set(s) <= found for s in fact.amount_sets):
         missing_amounts.append(" or ".join("+".join(map(str, s)) for s in fact.amount_sets))
