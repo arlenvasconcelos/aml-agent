@@ -13,6 +13,7 @@ from aml_agent.evals.graders import (
     normalize,
     stopped_on_its_own,
 )
+from aml_agent.evals.label import judge_checks, stratified_sample
 from aml_agent.evals.run import tool_calls
 
 
@@ -164,3 +165,42 @@ def test_tool_calls_pairs_each_call_with_its_result():
         ("a", "error", "bad"),
         ("b", "success", "ok"),
     ]
+
+
+def test_judge_checks_skip_code_grades_missing_summaries_and_judge_errors():
+    graded = [
+        {
+            "alert_id": "ALERT-0001",
+            "run": 1,
+            "grades": [
+                {"check": "fact 1", "passed": True, "grader": "code", "detail": ""},
+                {"check": "fact 3", "passed": False, "grader": "judge", "detail": "missing"},
+                {
+                    "check": "fact 4",
+                    "passed": False,
+                    "grader": "judge",
+                    "detail": "no summary to judge",
+                },
+                {
+                    "check": "fact 6",
+                    "passed": False,
+                    "grader": "judge",
+                    "detail": "JUDGE ERROR after 3",
+                },
+            ],
+        }
+    ]
+    assert judge_checks(graded) == [
+        {"alert_id": "ALERT-0001", "run": 1, "check": "fact 3", "passed": False}
+    ]
+
+
+def test_stratified_sample_takes_up_to_half_fails():
+    checks = [{"run": i, "passed": i >= 3} for i in range(30)]  # 3 fails, 27 passes
+    sample = stratified_sample(checks, 10)
+    assert len(sample) == 10
+    assert sum(not c["passed"] for c in sample) == 3
+    assert sample == stratified_sample(checks, 10)  # same seed, same sample
+
+    many_fails = [{"run": i, "passed": i >= 20} for i in range(30)]
+    assert sum(not c["passed"] for c in stratified_sample(many_fails, 10)) == 5

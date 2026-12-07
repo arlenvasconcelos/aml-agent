@@ -3,6 +3,7 @@
 uv run aml-eval run --runs 3                      # run, then grade
 uv run aml-eval run --runs 1 --alert ALERT-0003   # one alert only
 uv run aml-eval grade evals/runs/<file>.jsonl     # re-grade saved runs; no agent calls
+uv run aml-eval label evals/runs/<file>.grades.jsonl   # label a sample of judge checks yourself
 """
 
 import argparse
@@ -23,6 +24,7 @@ from aml_agent.config import Settings
 from aml_agent.evals.dataset import Case, KeyFact, load_cases
 from aml_agent.evals.graders import RUN_GRADERS, Grade, Record, fact_in_summary
 from aml_agent.evals.judge import judge_fact
+from aml_agent.evals.label import label
 from aml_agent.evals.run import record_run
 from aml_agent.evidence import build_evidence_graph
 from aml_agent.llm import get_chat_model, get_judge_model
@@ -94,7 +96,9 @@ def grade(path: Path, settings: Settings) -> list[dict[str, Any]]:
             }
         )
 
-    out = path.with_name(path.stem + ".grades.jsonl")
+    # One grades file per judge, so re-grading with another judge keeps the earlier grades.
+    judge_slug = settings.judge_model.replace(":", "-").replace("/", "-")
+    out = path.with_name(f"{path.stem}.{judge_slug}.grades.jsonl")
     out.write_text("".join(json.dumps(g, ensure_ascii=False) + "\n" for g in graded))
     print(f"Saved grades to {out}", file=sys.stderr)
     report(graded, cases)
@@ -135,7 +139,14 @@ def main() -> None:
     run_cmd.add_argument("--alert", action="append", help="only this alert ID (repeatable)")
     grade_cmd = commands.add_parser("grade", help="re-grade a saved runs file")
     grade_cmd.add_argument("path", type=Path)
+    label_cmd = commands.add_parser("label", help="label a sample of judge checks, blind")
+    label_cmd.add_argument("grades", type=Path, help="a grades file, to sample its judge checks")
+    label_cmd.add_argument("-n", type=int, default=20, help="checks to label (default 20)")
     args = parser.parse_args()
+
+    if args.command == "label":
+        label(args.grades, args.n)
+        return
 
     settings = Settings()
     if args.command == "run":
