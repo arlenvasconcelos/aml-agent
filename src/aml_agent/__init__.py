@@ -9,11 +9,12 @@ from aml_agent.bank.tools import build_tools
 from aml_agent.config import Settings
 from aml_agent.evidence import WORKFLOW, build_evidence_graph, gather_evidence
 from aml_agent.llm import get_chat_model
+from aml_agent.recommend import recommend
 from aml_agent.triage import triage_alert
 
 
 def print_trace(messages: list[AnyMessage]) -> None:
-    """Show each tool call the agent made, then its final summary."""
+    """Show each tool call the agent made."""
     for message in messages:
         if isinstance(message, AIMessage) and message.tool_calls:
             by = " (workflow)" if message.name == WORKFLOW else ""
@@ -21,7 +22,6 @@ def print_trace(messages: list[AnyMessage]) -> None:
                 print(f"  → {call['name']}({call['args']}){by}", file=sys.stderr)
         elif isinstance(message, ToolMessage):
             print(f"    ← {len(message.content)} chars", file=sys.stderr)
-    print("\n" + messages[-1].text)
 
 
 def main() -> None:
@@ -38,6 +38,12 @@ def main() -> None:
 
     graph = build_evidence_graph(llm, build_tools(connect()))
     print("\nGathering evidence:", file=sys.stderr)
-    print_trace(gather_evidence(graph, triage))
+    messages = gather_evidence(graph, triage)
+    print_trace(messages)
+    summary = messages[-1].text
+    print("\n" + summary)
+
+    print("\nRecommendation:")
+    print(recommend(triage, summary, llm).model_dump_json(indent=2))
 
     print(f"\n[{settings.llm_model} · {time.perf_counter() - started:.1f}s]", file=sys.stderr)

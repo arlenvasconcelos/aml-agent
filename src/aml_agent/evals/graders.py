@@ -69,6 +69,15 @@ def grounded(record: Record, case: Case) -> Grade:
     return Grade("grounded", not invented, detail=detail)
 
 
+def right_disposition(record: Record, case: Case) -> Grade:
+    # Runs recorded before Lesson 10 have no recommendation.
+    recommendation = record.get("recommendation")
+    got = recommendation["disposition"] if recommendation else None
+    expected = case.expected_disposition
+    detail = "" if got == expected else f"recommended {got}, expected {expected}"
+    return Grade("right_disposition", got == expected, detail=detail)
+
+
 def fact_in_summary(fact: KeyFact, summary: str) -> tuple[bool, str]:
     """Code check for a key fact: one full set of amounts and every text snippet appear."""
     found = amounts_in(summary)
@@ -90,4 +99,5 @@ RUN_GRADERS: list[Callable[[Record, Case], Grade]] = [
     stopped_on_its_own,
     followed_the_money,
     grounded,
+    right_disposition,
 ]

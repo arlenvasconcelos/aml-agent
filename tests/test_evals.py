@@ -12,6 +12,7 @@ from aml_agent.evals.graders import (
     followed_the_money,
     grounded,
     normalize,
+    right_disposition,
     stopped_on_its_own,
 )
 from aml_agent.evals.label import judge_checks, stratified_sample
@@ -122,6 +123,19 @@ def test_hitting_the_budget_is_not_stopping_on_its_own(cases):
 
 
 SEARCH_OUTPUT = '{"period": "2026-11-15 to 2026-11-30", "transactions": [{"date": "2026-11-26"}]}'
+
+
+def test_right_disposition_matches_the_answer_key(cases):
+    close = make_record(recommendation={"disposition": "close"})
+    assert right_disposition(close, cases["ALERT-0002"]).passed
+    wrong = right_disposition(close, cases["ALERT-0001"])
+    assert not wrong.passed
+    assert wrong.detail == "recommended close, expected recommend_sar"
+
+
+def test_right_disposition_fails_a_run_without_a_recommendation(cases):
+    assert not right_disposition(make_record(), cases["ALERT-0002"]).passed
+    assert not right_disposition(make_record(recommendation=None), cases["ALERT-0002"]).passed
 
 
 def test_grounded_flags_a_date_no_source_contains(cases):
