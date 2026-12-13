@@ -1,0 +1,120 @@
+import pytest
+from langchain_core.messages import AIMessage
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.types import Command
+from pydantic import ValidationError
+
+from aml_agent import investigation
+from aml_agent.draft import SarDraft
+from aml_agent.investigation import (
+    ReviewAnswer,
+    build_investigation_graph,
+    open_checkpointer,
+    thread,
+)
+from aml_agent.recommend import Recommendation
+from aml_agent.schemas import AlertTriage
+from tests.test_schemas import VALID
+
+DRAFT = SarDraft(subject="s", activity="a", red_flags="r", conclusion="c")
+
+
+@pytest.fixture
+def agent_recommends(monkeypatch):
+    """Replace every model step with a fixed answer; returns a setter for the disposition."""
+    calls = {"draft": 0}
+
+    def fake_draft(*args):
+        calls["draft"] += 1
+        return DRAFT
+
+    def set_disposition(disposition):
+        recommendation = Recommendation(
+            cited_evidence=[{"fact": "f", "source": "alert"}],
+            rationale="r",
+            disposition=disposition,
+            confidence="high",
+        )
+        monkeypatch.setattr(investigation, "recommend", lambda *args: recommendation)
+        return calls
+
+    monkeypatch.setattr(investigation, "build_evidence_graph", lambda *args: None)
+    monkeypatch.setattr(
+        investigation, "triage_alert", lambda *args: AlertTriage.model_validate(VALID)
+    )
+    monkeypatch.setattr(investigation, "gather_evidence", lambda *args: [AIMessage("summary")])
+    monkeypatch.setattr(investigation, "draft_report", fake_draft)
+    return set_disposition
+
+
+def start(checkpointer=None, thread_id="t1"):
+    graph = build_investigation_graph(None, [], checkpointer or InMemorySaver())
+    graph.invoke({"alert_text": "alert"}, thread(thread_id))
+    return graph
+
+
+def resume(graph, thread_id="t1", **answer):
+    return graph.invoke(Command(resume=answer), thread(thread_id))
+
+
+def test_a_sar_pauses_for_review_with_its_draft_and_nothing_final(agent_recommends):
+    agent_recommends("recommend_sar")
+    graph = start()
+    state = graph.get_state(thread("t1"))
+    assert state.next == ("review",)
+    assert state.interrupts[0].value["draft"] == DRAFT.to_text()
+    assert "final_disposition" not in state.values
+
+
+def test_approving_makes_the_agents_disposition_final(agent_recommends):
+    agent_recommends("recommend_sar")
+    result = resume(start(), action="approve")
+    assert result["final_disposition"] == "recommend_sar"
+    assert [r["action"] for r in result["reviews"]] == ["approve"]
+
+
+def test_overriding_a_sar_closes_it_drops_the_draft_and_keeps_the_reason(agent_recommends):
+    agent_recommends("recommend_sar")
+    result = resume(start(), action="override", reason="Car sale, documented.")
+    assert result["final_disposition"] == "close"
+    assert result["draft"] is None
+    assert result["reviews"][0] | {"at": None} == {
+        "proposed": "recommend_sar",
+        "action": "override",
+        "reason": "Car sale, documented.",
+        "at": None,
+    }
+
+
+def test_overriding_a_close_writes_a_draft_and_asks_again(agent_recommends):
+    calls = agent_recommends("close")
+    graph = start()
+    assert calls["draft"] == 0
+
+    resume(graph, action="override", reason="Funds went to a shell company.")
+    state = graph.get_state(thread("t1"))
+    assert calls["draft"] == 1
+    assert state.next == ("review",)
+    assert state.interrupts[0].value["disposition"] == "recommend_sar"
+
+    result = resume(graph, action="approve")
+    assert result["final_disposition"] == "recommend_sar"
+    assert [r["action"] for r in result["reviews"]] == ["override", "approve"]
+
+
+def test_a_paused_investigation_survives_a_restart(agent_recommends, tmp_path):
+    agent_recommends("recommend_sar")
+    path = tmp_path / "checkpoints.db"
+    start(open_checkpointer(path), thread_id="ALERT-0001-x")
+    # A new process: new graph, new connection, same file.
+    graph = build_investigation_graph(None, [], open_checkpointer(path))
+    result = resume(graph, thread_id="ALERT-0001-x", action="approve")
+    assert result["final_disposition"] == "recommend_sar"
+    assert result["triage"] == AlertTriage.model_validate(VALID)
+    assert result["draft"] == DRAFT
+
+
+def test_an_override_needs_a_reason():
+    with pytest.raises(ValidationError):
+        ReviewAnswer(action="override", reason="  ")
+    assert ReviewAnswer(action="approve").reason == ""

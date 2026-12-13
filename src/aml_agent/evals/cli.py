@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from langchain_core.language_models import BaseChatModel
+from langgraph.checkpoint.memory import InMemorySaver
 
 from aml_agent.bank.db import connect
 from aml_agent.bank.tools import build_tools
@@ -29,7 +30,7 @@ from aml_agent.evals.graders import RUN_GRADERS, Grade, Record, fact_in_summary
 from aml_agent.evals.judge import judge_fact
 from aml_agent.evals.label import LABELS_PATH, label, read_jsonl
 from aml_agent.evals.run import record_run
-from aml_agent.evidence import build_evidence_graph
+from aml_agent.investigation import build_investigation_graph, strict_serializer
 from aml_agent.llm import get_chat_model, get_judge_model
 
 RUNS_DIR = Path("evals/runs")
@@ -37,8 +38,10 @@ JUDGE_ATTEMPTS = 3
 
 
 def run(cases: list[Case], runs: int, settings: Settings) -> Path:
-    llm = get_chat_model(settings)
-    graph = build_evidence_graph(llm, build_tools(connect()))
+    # In memory is enough here: eval runs never resume, they stop at the review pause.
+    graph = build_investigation_graph(
+        get_chat_model(settings), build_tools(connect()), InMemorySaver(serde=strict_serializer())
+    )
     RUNS_DIR.mkdir(parents=True, exist_ok=True)
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     path = RUNS_DIR / f"{stamp}_{settings.llm_model.replace(':', '-').replace('/', '-')}.jsonl"
@@ -46,7 +49,7 @@ def run(cases: list[Case], runs: int, settings: Settings) -> Path:
     with path.open("w") as out:
         for case in cases:
             for i in range(1, runs + 1):
-                record = record_run(case, i, settings.llm_model, llm, graph)
+                record = record_run(case, i, settings.llm_model, graph)
                 out.write(json.dumps(record, default=str, ensure_ascii=False) + "\n")
                 out.flush()
                 status = "ERROR" if record["error"] else f"{record['tool_rounds']} tool rounds"

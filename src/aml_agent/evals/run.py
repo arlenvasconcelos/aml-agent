@@ -3,15 +3,12 @@
 import time
 from typing import Any
 
-from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AnyMessage, ToolMessage
 from langgraph.graph.state import CompiledStateGraph
 
-from aml_agent.draft import draft_report
 from aml_agent.evals.dataset import Case
-from aml_agent.evidence import MAX_TOOL_ROUNDS, WORKFLOW, gather_evidence
-from aml_agent.recommend import recommend
-from aml_agent.triage import triage_alert
+from aml_agent.evidence import MAX_TOOL_ROUNDS, WORKFLOW
+from aml_agent.investigation import thread
 
 
 def tool_calls(messages: list[AnyMessage]) -> list[dict[str, Any]]:
@@ -35,10 +32,11 @@ def tool_calls(messages: list[AnyMessage]) -> list[dict[str, Any]]:
     return calls
 
 
-def record_run(
-    case: Case, run: int, model: str, llm: BaseChatModel, graph: CompiledStateGraph
-) -> dict[str, Any]:
-    """Run every step on one alert and return the run as a JSON-ready record."""
+def record_run(case: Case, run: int, model: str, graph: CompiledStateGraph) -> dict[str, Any]:
+    """Run the investigation graph on one alert up to the human review, and record it as JSON.
+
+    The eval stops at the review pause: it grades the agent's work, not an analyst's decision.
+    """
     record: dict[str, Any] = {
         "alert_id": case.alert_id,
         "run": run,
@@ -53,23 +51,28 @@ def record_run(
         "error": None,
     }
     started = time.perf_counter()
+    config = thread(f"{case.alert_id}-run{run}")
     try:
-        triage = triage_alert(case.alert_text, llm)
-        record["triage"] = triage.model_dump(mode="json")
-        messages = gather_evidence(graph, triage)
-        record["tool_rounds"] = sum(
-            1 for m in messages if isinstance(m, AIMessage) and m.tool_calls and m.name != WORKFLOW
-        )
-        record["tool_calls"] = tool_calls(messages)
-        record["summary"] = messages[-1].text
-        recommendation = recommend(triage, record["summary"], llm)
-        record["recommendation"] = recommendation.model_dump()
-        if recommendation.disposition == "recommend_sar":
-            draft = draft_report(triage.alert_id, triage.customer_id, recommendation, llm)
-            record["draft"] = draft.model_dump()
+        graph.invoke({"alert_text": case.alert_text}, config)
     # Broad on purpose: a timeout or a malformed model reply is a failed run to grade,
     # not a reason to abort the remaining runs.
     except Exception as exc:  # noqa: BLE001
         record["error"] = f"{type(exc).__name__}: {exc}"
+
+    # The checkpointer kept every step that finished, so a failed run still records its progress.
+    state = graph.get_state(config).values
+    if "triage" in state:
+        record["triage"] = state["triage"].model_dump(mode="json")
+    if "evidence" in state:
+        messages = state["evidence"]
+        record["tool_rounds"] = sum(
+            1 for m in messages if isinstance(m, AIMessage) and m.tool_calls and m.name != WORKFLOW
+        )
+        record["tool_calls"] = tool_calls(messages)
+        record["summary"] = state["summary"]
+    if "recommendation" in state:
+        record["recommendation"] = state["recommendation"].model_dump()
+    if state.get("draft"):
+        record["draft"] = state["draft"].model_dump()
     record["seconds"] = round(time.perf_counter() - started, 1)
     return record
