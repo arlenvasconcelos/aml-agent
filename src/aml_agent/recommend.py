@@ -13,8 +13,10 @@ analyst to approve:
 - close: the evidence explains the activity, so there is nothing to report.
 
 Use only facts stated in the triage or the evidence summary. Cite each fact you rely on with the
-source the summary gives for it. Weigh the facts that explain the activity as well as the ones
-that raise concern."""
+source the summary gives for it. Keep names, customer IDs and case numbers exactly as the summary
+writes them: never shorten one to "another customer". Other customers who dealt with the same
+counterparty are part of the evidence: cite each with their name, ID and amount. Weigh the facts
+that explain the activity as well as the ones that raise concern."""
 
 
 class CitedFact(BaseModel):
