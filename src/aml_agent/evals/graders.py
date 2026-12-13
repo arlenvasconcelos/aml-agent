@@ -1,5 +1,6 @@
 """Phase 2, code graders: each looks at one run record and returns pass or fail for one question."""
 
+import json
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -69,6 +70,35 @@ def grounded(record: Record, case: Case) -> Grade:
     return Grade("grounded", not invented, detail=detail)
 
 
+def cited_evidence_grounded(record: Record, case: Case) -> Grade:
+    """Every cited fact names a source the run had, and every amount in it is one the recommend
+    step could read.
+
+    The recommend step sees only the triage (including its computed total and count) and the
+    evidence summary, not the raw alert or the tool outputs, so those two are the sources.
+    An amount must appear in them as written. A total the model added up itself fails even
+    when the sum is right: the citation says the reader will find that amount in the source,
+    and they won't. Every number counts, so a date part, count or ID that matches some other
+    number in the sources also passes; the check is for amounts, so that looseness is accepted.
+    """
+    recommendation = record.get("recommendation")
+    if not recommendation:
+        reason = (
+            f"run failed: {record['error']}" if record.get("error") else "run predates Lesson 10"
+        )
+        return Grade("cited_evidence_grounded", False, detail=f"no recommendation ({reason})")
+    called = {call["name"] for call in record["tool_calls"] if call["status"] == "success"}
+    known = amounts_in(json.dumps(record["triage"]) + " " + record["summary"])
+    problems = []
+    for cited in recommendation["cited_evidence"]:
+        source = cited["source"]
+        if source != "alert" and source not in called:
+            problems.append(f"cites {source}, which never ran successfully")
+        for amount in sorted(amounts_in(cited["fact"]) - known):
+            problems.append(f"{amount} in a {source} fact is in neither the triage nor the summary")
+    return Grade("cited_evidence_grounded", not problems, detail="; ".join(problems))
+
+
 def right_disposition(record: Record, case: Case) -> Grade:
     # Runs recorded before Lesson 10 have no recommendation.
     recommendation = record.get("recommendation")
@@ -99,5 +129,6 @@ RUN_GRADERS: list[Callable[[Record, Case], Grade]] = [
     stopped_on_its_own,
     followed_the_money,
     grounded,
+    cited_evidence_grounded,
     right_disposition,
 ]

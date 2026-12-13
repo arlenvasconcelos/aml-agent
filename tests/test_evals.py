@@ -8,6 +8,7 @@ from aml_agent.evals.agreement import agreement, rate
 from aml_agent.evals.dataset import KeyFact, load_cases
 from aml_agent.evals.graders import (
     amounts_in,
+    cited_evidence_grounded,
     fact_in_summary,
     followed_the_money,
     grounded,
@@ -166,6 +167,55 @@ def test_grounded_reads_non_breaking_hyphens_and_ignores_failed_tools(cases):
     assert grounded(record, cases["ALERT-0001"]).detail == (
         "dates not in alert or tools: ['2026-12-01', '2026-12-11']"
     )
+
+
+TRIAGE = {
+    "transactions": [{"amount": "9400.00"}, {"amount": "9850.00"}],
+    "total_amount": "19250.00",
+}
+
+
+def make_cited_record(*facts, summary="Wire of $27,500 to Meridian (search_transactions)."):
+    return make_record(
+        triage=TRIAGE,
+        summary=summary,
+        tool_calls=[{"name": "search_transactions", "status": "success", "output": ""}],
+        recommendation={
+            "cited_evidence": [{"fact": fact, "source": source} for fact, source in facts]
+        },
+    )
+
+
+def test_cited_evidence_passes_amounts_from_the_triage_or_summary(cases):
+    record = make_cited_record(
+        ("Two deposits totaling $19,250.00: $9,400 and $9,850.", "alert"),
+        ("A $27,500 wire went to Meridian.", "search_transactions"),
+    )
+    assert cited_evidence_grounded(record, cases["ALERT-0001"]).passed
+
+
+def test_cited_evidence_flags_a_source_that_never_ran(cases):
+    failed = {"name": "get_counterparty_profile", "status": "error", "output": ""}
+    record = make_cited_record(("Meridian is new.", "get_counterparty_profile"))
+    record["tool_calls"].append(failed)
+    grade = cited_evidence_grounded(record, cases["ALERT-0001"])
+    assert not grade.passed
+    assert grade.detail == "cites get_counterparty_profile, which never ran successfully"
+
+
+def test_cited_evidence_flags_an_amount_no_source_contains(cases):
+    record = make_cited_record(("Wires of $27,500 and $31,000.", "search_transactions"))
+    grade = cited_evidence_grounded(record, cases["ALERT-0001"])
+    assert not grade.passed
+    assert grade.detail == (
+        "31000 in a search_transactions fact is in neither the triage nor the summary"
+    )
+
+
+def test_cited_evidence_fails_an_old_record_without_a_recommendation(cases):
+    grade = cited_evidence_grounded(make_record(), cases["ALERT-0001"])
+    assert not grade.passed
+    assert grade.detail == "no recommendation (run predates Lesson 10)"
 
 
 def test_tool_calls_pairs_each_call_with_its_result():
