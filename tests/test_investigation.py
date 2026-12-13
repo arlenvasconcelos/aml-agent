@@ -1,10 +1,13 @@
+import datetime as dt
+import re
+
 import pytest
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 from pydantic import ValidationError
 
-from aml_agent import investigation
+from aml_agent import history, investigation, pending, waited
 from aml_agent.draft import SarDraft
 from aml_agent.investigation import (
     ReviewAnswer,
@@ -118,3 +121,47 @@ def test_an_override_needs_a_reason():
     with pytest.raises(ValidationError):
         ReviewAnswer(action="override", reason="  ")
     assert ReviewAnswer(action="approve").reason == ""
+
+
+def test_pending_lists_paused_investigations_only(agent_recommends, capsys):
+    agent_recommends("recommend_sar")
+    saver = InMemorySaver()
+    start(saver, thread_id="paused")
+    resume(start(saver, thread_id="finished"), thread_id="finished", action="approve")
+    graph = build_investigation_graph(None, [], saver)
+
+    pending(graph, dt.datetime.now(dt.UTC) + dt.timedelta(hours=3, minutes=5))
+    assert capsys.readouterr().out == "paused  ALERT-0001  recommend_sar  waiting 3h 05m\n"
+
+
+def test_history_shows_steps_then_reviews_then_the_final_decision(agent_recommends, capsys):
+    agent_recommends("close")
+    graph = start()
+    history(graph, "t1")
+    assert capsys.readouterr().out.endswith("Reviews\n  none yet\n\nWaiting for review: close\n")
+
+    resume(graph, action="override", reason="Funds went to a shell company.")
+    resume(graph, action="approve")
+    history(graph, "t1")
+    out = capsys.readouterr().out
+    assert re.findall(r"UTC  (\w+)\n", out.split("Reviews")[0]) == [
+        "triage",
+        "evidence",
+        "recommend",
+        "review",
+        "draft",
+        "review",
+    ]
+    reviews = re.findall(r"UTC  (.+)\n", out.split("Reviews")[1])
+    assert reviews == [
+        "override (proposed close): Funds went to a shell company.",
+        "approve (proposed recommend_sar)",
+    ]
+    assert out.endswith("\nFinal: recommend_sar\n")
+
+
+def test_waited_rounds_to_minutes_hours_or_days():
+    now = dt.datetime(2026, 12, 13, 12, 0, tzinfo=dt.UTC)
+    assert waited("2026-12-13T11:15:30+00:00", now) == "44m"
+    assert waited("2026-12-13T08:55:00+00:00", now) == "3h 05m"
+    assert waited("2026-12-11T08:00:00+00:00", now) == "2d 4h"
