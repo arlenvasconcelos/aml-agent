@@ -7,6 +7,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AnyMessage, ToolMessage
 from langgraph.graph.state import CompiledStateGraph
 
+from aml_agent.draft import draft_report
 from aml_agent.evals.dataset import Case
 from aml_agent.evidence import MAX_TOOL_ROUNDS, WORKFLOW, gather_evidence
 from aml_agent.recommend import recommend
@@ -37,7 +38,7 @@ def tool_calls(messages: list[AnyMessage]) -> list[dict[str, Any]]:
 def record_run(
     case: Case, run: int, model: str, llm: BaseChatModel, graph: CompiledStateGraph
 ) -> dict[str, Any]:
-    """Triage the alert, gather evidence, recommend, and return the run as a JSON-ready record."""
+    """Run every step on one alert and return the run as a JSON-ready record."""
     record: dict[str, Any] = {
         "alert_id": case.alert_id,
         "run": run,
@@ -48,6 +49,7 @@ def record_run(
         "tool_calls": [],
         "summary": "",
         "recommendation": None,
+        "draft": None,
         "error": None,
     }
     started = time.perf_counter()
@@ -60,7 +62,11 @@ def record_run(
         )
         record["tool_calls"] = tool_calls(messages)
         record["summary"] = messages[-1].text
-        record["recommendation"] = recommend(triage, record["summary"], llm).model_dump()
+        recommendation = recommend(triage, record["summary"], llm)
+        record["recommendation"] = recommendation.model_dump()
+        if recommendation.disposition == "recommend_sar":
+            draft = draft_report(triage.alert_id, triage.customer_id, recommendation, llm)
+            record["draft"] = draft.model_dump()
     # Broad on purpose: a timeout or a malformed model reply is a failed run to grade,
     # not a reason to abort the remaining runs.
     except Exception as exc:  # noqa: BLE001

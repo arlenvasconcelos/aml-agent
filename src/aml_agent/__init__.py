@@ -7,6 +7,7 @@ from langchain_core.messages import AIMessage, AnyMessage, ToolMessage
 from aml_agent.bank.db import connect
 from aml_agent.bank.tools import build_tools
 from aml_agent.config import Settings
+from aml_agent.draft import draft_report
 from aml_agent.evidence import WORKFLOW, build_evidence_graph, gather_evidence
 from aml_agent.llm import get_chat_model
 from aml_agent.recommend import recommend
@@ -44,6 +45,10 @@ def main() -> None:
     print("\n" + summary)
 
     print("\nRecommendation:")
-    print(recommend(triage, summary, llm).model_dump_json(indent=2))
+    recommendation = recommend(triage, summary, llm)
+    print(recommendation.model_dump_json(indent=2))
+    if recommendation.disposition == "recommend_sar":
+        draft = draft_report(triage.alert_id, triage.customer_id, recommendation, llm)
+        print("\nDraft SAR narrative:\n\n" + draft.to_text())
 
     print(f"\n[{settings.llm_model} · {time.perf_counter() - started:.1f}s]", file=sys.stderr)

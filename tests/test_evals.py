@@ -9,6 +9,7 @@ from aml_agent.evals.dataset import KeyFact, load_cases
 from aml_agent.evals.graders import (
     amounts_in,
     cited_evidence_grounded,
+    draft_grounded,
     fact_in_summary,
     followed_the_money,
     grounded,
@@ -216,6 +217,52 @@ def test_cited_evidence_fails_an_old_record_without_a_recommendation(cases):
     grade = cited_evidence_grounded(make_record(), cases["ALERT-0001"])
     assert not grade.passed
     assert grade.detail == "no recommendation (run predates Lesson 10)"
+
+
+SAR_RECOMMENDATION = {
+    "cited_evidence": [
+        {"fact": "Cash deposits of $9,400 and $9,850 on 2026-11-19.", "source": "alert"}
+    ],
+    "rationale": "x",
+    "disposition": "recommend_sar",
+    "confidence": "high",
+}
+
+
+def make_draft_record(activity, recommendation=SAR_RECOMMENDATION):
+    draft = {
+        "subject": "Customer C-1042, alert ALERT-0001.",
+        "activity": activity,
+        "red_flags": "Two deposits just under the threshold.",
+        "conclusion": "File a SAR.",
+    }
+    return make_record(
+        triage={"alert_id": "ALERT-0001", "customer_id": "C-1042"},
+        recommendation=recommendation,
+        draft=draft,
+    )
+
+
+def test_draft_grounded_passes_numbers_copied_from_the_evidence(cases):
+    record = make_draft_record("On 2026-11-19 the customer deposited $9,400.00 and $9,850.")
+    assert draft_grounded(record, cases["ALERT-0001"]).passed
+
+
+def test_draft_grounded_flags_a_total_the_model_added_up(cases):
+    record = make_draft_record("Deposits of $9,400 and $9,850, $19,250 in total.")
+    grade = draft_grounded(record, cases["ALERT-0001"])
+    assert not grade.passed
+    assert grade.detail == "numbers not in the cited evidence: ['19250']"
+
+
+def test_draft_grounded_passes_a_close_without_a_draft(cases):
+    close = SAR_RECOMMENDATION | {"disposition": "close"}
+    assert draft_grounded(make_record(recommendation=close), cases["ALERT-0002"]).passed
+
+
+def test_draft_grounded_fails_a_sar_without_a_draft(cases):
+    record = make_record(recommendation=SAR_RECOMMENDATION)
+    assert not draft_grounded(record, cases["ALERT-0001"]).passed
 
 
 def test_tool_calls_pairs_each_call_with_its_result():

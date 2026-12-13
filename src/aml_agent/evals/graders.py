@@ -7,7 +7,9 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
+from aml_agent.draft import SarDraft, evidence_text
 from aml_agent.evals.dataset import Case, KeyFact
+from aml_agent.recommend import Recommendation
 
 Record = dict[str, Any]
 
@@ -99,6 +101,30 @@ def cited_evidence_grounded(record: Record, case: Case) -> Grade:
     return Grade("cited_evidence_grounded", not problems, detail="; ".join(problems))
 
 
+def draft_grounded(record: Record, case: Case) -> Grade:
+    """Every number in the draft (amounts, dates, IDs) appears in the evidence it was given.
+
+    A close gets no draft, so it passes. Like cited_evidence_grounded, a total the model added up
+    fails even when it is right: the analyst would not find it in the evidence.
+    """
+    recommendation = record.get("recommendation")
+    if not recommendation:
+        return Grade("draft_grounded", False, detail="no recommendation")
+    if recommendation["disposition"] == "close":
+        return Grade("draft_grounded", True, detail="no draft for a close")
+    if not record.get("draft"):
+        return Grade("draft_grounded", False, detail="recommended a SAR but wrote no draft")
+    draft = SarDraft.model_validate(record["draft"]).to_text()
+    evidence = evidence_text(
+        record["triage"]["alert_id"],
+        record["triage"]["customer_id"],
+        Recommendation.model_validate(recommendation),
+    )
+    invented = sorted(amounts_in(draft) - amounts_in(evidence))
+    detail = f"numbers not in the cited evidence: {[str(n) for n in invented]}" if invented else ""
+    return Grade("draft_grounded", not invented, detail=detail)
+
+
 def right_disposition(record: Record, case: Case) -> Grade:
     # Runs recorded before Lesson 10 have no recommendation.
     recommendation = record.get("recommendation")
@@ -131,4 +157,5 @@ RUN_GRADERS: list[Callable[[Record, Case], Grade]] = [
     grounded,
     cited_evidence_grounded,
     right_disposition,
+    draft_grounded,
 ]
