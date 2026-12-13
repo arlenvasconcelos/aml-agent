@@ -16,7 +16,7 @@ from pathlib import Path
 
 from langchain_core.messages import AIMessage, AnyMessage, ToolMessage
 from langgraph.graph.state import CompiledStateGraph
-from langgraph.types import Command
+from langgraph.types import Command, StateSnapshot
 from pydantic import ValidationError
 
 from aml_agent.bank.db import connect
@@ -111,33 +111,67 @@ def waited(since: str, now: dt.datetime) -> str:
     return f"{hours}h {minutes:02d}m" if hours else f"{minutes}m"
 
 
+def saved_error(state: StateSnapshot) -> str | None:
+    """The error a run stopped on, as saved: "TimeoutError('model timed out')". A killed process
+    saves none, so a run with no error may be dead or still going."""
+    return next((str(task.error) for task in state.tasks if task.error), None)
+
+
+def alert_id(state: StateSnapshot) -> str:
+    # A run that stopped during triage never learned its alert ID.
+    triage = state.values.get("triage")
+    return triage.alert_id if triage else "-"
+
+
+def last_activity(graph: CompiledStateGraph, config: dict | None = None) -> dict[str, str]:
+    """When each run last saved anything, by thread ID. The evidence step saves after every tool
+    round, so a run still going is never quiet for long."""
+    latest: dict[str, str] = {}
+    for c in graph.checkpointer.list(config):
+        thread_id, ts = c.config["configurable"]["thread_id"], c.checkpoint["ts"]
+        if thread_id not in latest or ts > latest[thread_id]:
+            latest[thread_id] = ts
+    return latest
+
+
+def is_paused(state: StateSnapshot) -> bool:
+    return state.next == ("review",) and bool(state.interrupts)
+
+
 def pending(graph: CompiledStateGraph, now: dt.datetime) -> None:
-    """One line per investigation paused for review, longest waiting first."""
-    thread_ids = dict.fromkeys(
-        c.config["configurable"]["thread_id"] for c in graph.checkpointer.list(None)
-    )
-    paused = []
-    for thread_id in thread_ids:
+    """Runs paused for review, then unfinished runs no one waits on: longest waiting first."""
+    paused, unfinished = [], []
+    for thread_id, active in last_activity(graph).items():
         state = graph.get_state(thread(thread_id))
-        # Paused means waiting at the review now; a finished run has nothing next.
-        if state.next == ("review",) and state.interrupts:
+        if is_paused(state):
             proposed = state.interrupts[0].value["disposition"]
-            alert_id = state.values["triage"].alert_id
-            paused.append((state.created_at, thread_id, alert_id, proposed))
+            paused.append((state.created_at, thread_id, alert_id(state), proposed))
+        # A finished run has nothing next.
+        elif state.next:
+            how = "failed" if saved_error(state) else "no error saved"
+            unfinished.append((active, thread_id, alert_id(state), ", ".join(state.next), how))
     if not paused:
         print("No investigation is waiting for review.")
-    for since, thread_id, alert_id, proposed in sorted(paused):
-        print(f"{thread_id}  {alert_id}  {proposed:<13}  waiting {waited(since, now)}")
+    for since, thread_id, alert, proposed in sorted(paused):
+        print(f"{thread_id}  {alert}  {proposed:<13}  waiting {waited(since, now)}")
+    if unfinished:
+        print("\nNot finished and not waiting for review (failed, killed, or still running):")
+    for active, thread_id, alert, step, how in sorted(unfinished):
+        print(
+            f"{thread_id}  {alert}  stopped at {step}, {how}, "
+            f"last activity {waited(active, now)} ago"
+        )
 
 
-def history(graph: CompiledStateGraph, thread_id: str) -> None:
+def history(graph: CompiledStateGraph, thread_id: str, now: dt.datetime) -> None:
     """The audit trail, oldest first: the steps that ran, the human reviews, the outcome."""
     # Oldest first. Each snapshot names the step about to run; the next one is saved when it ends.
     snapshots = list(reversed(list(graph.get_state_history(thread(thread_id)))))
     if not snapshots:
         sys.exit(f"No investigation {thread_id!r} in {CHECKPOINTS}")
-    values = snapshots[-1].values
-    print(f"{thread_id} · {values['triage'].alert_id}\n\nSteps")
+    last = snapshots[-1]
+    values = last.values
+    print(f"{thread_id} · {alert_id(last)}\n\nSteps (finished at)")
     for before, after in pairwise(snapshots):
         for step in before.next:
             if step != "__start__":
@@ -148,8 +182,20 @@ def history(graph: CompiledStateGraph, thread_id: str) -> None:
         print(f"  {utc(r['at'])}  {r['action']} (proposed {r['proposed']}){reason}")
     if not values.get("reviews"):
         print("  none yet")
-    final = values.get("final_disposition")
-    print(f"\nFinal: {final}" if final else f"\nWaiting for review: {values['disposition']}")
+    if final := values.get("final_disposition"):
+        print(f"\nFinal: {final}")
+    elif is_paused(last):
+        print(f"\nWaiting for review: {values['disposition']}")
+    else:
+        step = ", ".join(last.next)
+        if error := saved_error(last):
+            print(f"\nNot finished: {step} failed ({error})")
+        else:
+            active = last_activity(graph, thread(thread_id))[thread_id]
+            print(
+                f"\nNot finished: {step}, no error saved, last activity "
+                f"{waited(active, now)} ago. Killed, or still running."
+            )
 
 
 def main() -> None:
@@ -176,4 +222,4 @@ def main() -> None:
     elif args.command == "pending":
         pending(graph, dt.datetime.now(dt.UTC))
     else:
-        history(graph, args.thread_id)
+        history(graph, args.thread_id, dt.datetime.now(dt.UTC))

@@ -20,6 +20,7 @@ from aml_agent.schemas import AlertTriage
 from tests.test_schemas import VALID
 
 DRAFT = SarDraft(subject="s", activity="a", red_flags="r", conclusion="c")
+NOW = dt.datetime.now(dt.UTC)
 
 
 @pytest.fixture
@@ -137,12 +138,12 @@ def test_pending_lists_paused_investigations_only(agent_recommends, capsys):
 def test_history_shows_steps_then_reviews_then_the_final_decision(agent_recommends, capsys):
     agent_recommends("close")
     graph = start()
-    history(graph, "t1")
+    history(graph, "t1", NOW)
     assert capsys.readouterr().out.endswith("Reviews\n  none yet\n\nWaiting for review: close\n")
 
     resume(graph, action="override", reason="Funds went to a shell company.")
     resume(graph, action="approve")
-    history(graph, "t1")
+    history(graph, "t1", NOW)
     out = capsys.readouterr().out
     assert re.findall(r"UTC  (\w+)\n", out.split("Reviews")[0]) == [
         "triage",
@@ -165,3 +166,64 @@ def test_waited_rounds_to_minutes_hours_or_days():
     assert waited("2026-12-13T11:15:30+00:00", now) == "44m"
     assert waited("2026-12-13T08:55:00+00:00", now) == "3h 05m"
     assert waited("2026-12-11T08:00:00+00:00", now) == "2d 4h"
+
+
+def fail_at(monkeypatch, step, saver=None):
+    """Make one model step time out, then start a run that stops there."""
+
+    def timeout(*args):
+        raise TimeoutError("model timed out")
+
+    monkeypatch.setattr(investigation, step, timeout)
+    saver = saver or InMemorySaver()
+    with pytest.raises(TimeoutError):
+        start(saver)
+    return build_investigation_graph(None, [], saver)
+
+
+@pytest.mark.parametrize(
+    ("step", "alert_id", "stopped_at"),
+    [("recommend", "ALERT-0001", "recommend"), ("triage_alert", "-", "triage")],
+)
+def test_history_shows_where_a_failed_run_stopped(
+    agent_recommends, monkeypatch, capsys, step, alert_id, stopped_at
+):
+    agent_recommends("close")
+    history(fail_at(monkeypatch, step), "t1", NOW)
+    out = capsys.readouterr().out
+    assert out.startswith(f"t1 · {alert_id}\n\nSteps (finished at)\n")
+    assert out.endswith(f"\nNot finished: {stopped_at} failed (TimeoutError('model timed out'))\n")
+
+
+def killed_before_recommend(saver):
+    """What a killed process leaves: the run stopped partway, no error saved, no open review."""
+    graph = build_investigation_graph(None, [], saver)
+    graph.invoke({"alert_text": "alert"}, thread("killed"), interrupt_before=["recommend"])
+    return graph
+
+
+def test_pending_lists_failed_and_killed_runs_apart_from_paused_ones(
+    agent_recommends, monkeypatch, capsys
+):
+    agent_recommends("close")
+    saver = InMemorySaver()
+    start(saver, thread_id="paused")
+    killed_before_recommend(saver)
+    graph = fail_at(monkeypatch, "recommend", saver)
+    pending(graph, dt.datetime.now(dt.UTC) + dt.timedelta(minutes=50))
+    assert capsys.readouterr().out == (
+        "paused  ALERT-0001  close          waiting 50m\n"
+        "\nNot finished and not waiting for review (failed, killed, or still running):\n"
+        "killed  ALERT-0001  stopped at recommend, no error saved, last activity 50m ago\n"
+        "t1  ALERT-0001  stopped at recommend, failed, last activity 50m ago\n"
+    )
+
+
+def test_history_doesnt_claim_a_killed_run_is_running(agent_recommends, capsys):
+    agent_recommends("close")
+    graph = killed_before_recommend(InMemorySaver())
+    history(graph, "killed", dt.datetime.now(dt.UTC) + dt.timedelta(hours=2, minutes=10))
+    assert capsys.readouterr().out.endswith(
+        "\nNot finished: recommend, no error saved, last activity 2h 10m ago. "
+        "Killed, or still running.\n"
+    )
