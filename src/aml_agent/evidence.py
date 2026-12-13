@@ -27,7 +27,9 @@ transactions of a different type from the ones that triggered the alert.
 
 Then write an evidence summary: a bullet list of facts. After each fact, cite the tool it came from,
 e.g. (search_transactions), or (alert) for the alert itself. Never state a fact you did not get
-from a tool or the alert."""
+from a tool or the alert. Keep names, customer IDs and case numbers exactly as the tools give
+them: never shorten one to "another customer" or "a prior case". When other customers dealt with
+the same counterparty, give each one's name, ID and amount."""
 
 MAX_TOOL_ROUNDS = 6
 
