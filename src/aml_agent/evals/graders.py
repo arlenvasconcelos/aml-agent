@@ -20,6 +20,8 @@ class Grade:
     passed: bool
     grader: str = "code"
     detail: str = ""
+    # The check doesn't apply to this run, like a draft check on a close: neither pass nor fail.
+    skipped: bool = False
 
 
 _DASHES = dict.fromkeys(map(ord, "\u2010\u2011\u2012\u2013\u2014\u2212"), "-")

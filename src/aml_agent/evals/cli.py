@@ -22,6 +22,7 @@ from langchain_core.language_models import BaseChatModel
 from aml_agent.bank.db import connect
 from aml_agent.bank.tools import build_tools
 from aml_agent.config import Settings
+from aml_agent.draft import SarDraft
 from aml_agent.evals import agreement
 from aml_agent.evals.dataset import Case, KeyFact, load_cases
 from aml_agent.evals.graders import RUN_GRADERS, Grade, Record, fact_in_summary
@@ -57,22 +58,34 @@ def run(cases: list[Case], runs: int, settings: Settings) -> Path:
     return path
 
 
-def grade_fact(number: int, fact: KeyFact, record: Record, judge: BaseChatModel) -> Grade:
-    check = f"fact {number}"
+def grade_fact(check: str, fact: KeyFact, text: str, judge: BaseChatModel) -> Grade:
     if fact.code_checkable:
-        passed, detail = fact_in_summary(fact, record["summary"])
+        passed, detail = fact_in_summary(fact, text)
         return Grade(check, passed, "code", detail)
-    if not record["summary"].strip():
-        return Grade(check, False, "judge", "no summary to judge")
+    if not text.strip():
+        return Grade(check, False, "judge", "nothing to judge")
     for _ in range(JUDGE_ATTEMPTS):
         try:
-            verdict = judge_fact(judge, fact.fact, record["summary"])
+            verdict = judge_fact(judge, fact.fact, text)
             return Grade(check, verdict.passed, "judge", verdict.reasoning)
         # Broad on purpose: an empty reply, bad JSON, or a timeout from the judge must not
         # abort the whole grading pass.
         except Exception as exc:  # noqa: BLE001
             error = f"{type(exc).__name__}: {exc}"
     return Grade(check, False, "judge", f"JUDGE ERROR after {JUDGE_ATTEMPTS} attempts: {error}")
+
+
+def grade_draft_fact(number: int, fact: KeyFact, record: Record, judge: BaseChatModel) -> Grade:
+    """The same fact check, on the SAR draft. A close has no draft, so the check is skipped."""
+    check = f"fact {number} draft"
+    grader = "code" if fact.code_checkable else "judge"
+    recommendation = record.get("recommendation")
+    if recommendation and recommendation["disposition"] == "close":
+        return Grade(check, False, grader, "no draft for a close", skipped=True)
+    if not record.get("draft"):
+        reason = f" ({record['error']})" if record.get("error") else ""
+        return Grade(check, False, grader, f"no draft{reason}")
+    return grade_fact(check, fact, SarDraft.model_validate(record["draft"]).to_text(), judge)
 
 
 def grade(path: Path, settings: Settings) -> list[dict[str, Any]]:
@@ -85,9 +98,9 @@ def grade(path: Path, settings: Settings) -> list[dict[str, Any]]:
         case = cases[record["alert_id"]]
         print(f"Grading {record['alert_id']} run {record['run']}", file=sys.stderr)
         grades = [grader(record, case) for grader in RUN_GRADERS]
-        grades += [
-            grade_fact(n, fact, record, judge) for n, fact in enumerate(case.key_facts, start=1)
-        ]
+        for n, fact in enumerate(case.key_facts, start=1):
+            grades.append(grade_fact(f"fact {n}", fact, record["summary"], judge))
+            grades.append(grade_draft_fact(n, fact, record, judge))
         graded.append(
             {
                 "alert_id": record["alert_id"],
@@ -118,19 +131,26 @@ def report(graded: list[dict[str, Any]], cases: dict[str, Case]) -> None:
     )
     for alert_id, runs in by_alert.items():
         k = len(runs)
-        clean = sum(all(g["passed"] for g in r["grades"]) for r in runs)
+        clean = sum(all(g["passed"] or g["skipped"] for g in r["grades"]) for r in runs)
         print(f"\n{alert_id} · {k} runs · every check passed in {clean}/{k}")
         for i, check in enumerate(runs[0]["grades"]):
             passes = sum(r["grades"][i]["passed"] for r in runs)
+            skipped = sum(r["grades"][i]["skipped"] for r in runs)
             label = check["check"]
             if label.startswith("fact "):
                 fact = cases[alert_id].key_facts[int(label.split()[1]) - 1].fact
                 label += f" ({check['grader']}): {textwrap.shorten(fact, 60)}"
-            print(f"  {passes}/{k}  {label}")
+            print(f"  {pass_rate(passes, k - skipped, skipped)}  {label}")
             for r in runs:
                 g = r["grades"][i]
-                if not g["passed"] and g["detail"]:
+                if not g["passed"] and not g["skipped"] and g["detail"]:
                     print(f"          run {r['run']}: {textwrap.shorten(g['detail'], 110)}")
+
+
+def pass_rate(passes: int, applicable: int, skipped: int) -> str:
+    """'3/5', or with skipped runs left out of the count: '3/3 (2 skipped)', 'n/a (5 skipped)'."""
+    rate = f"{passes}/{applicable}" if applicable else "n/a"
+    return f"{rate} ({skipped} skipped)" if skipped else rate
 
 
 def main() -> None:
@@ -156,7 +176,8 @@ def main() -> None:
         for path in args.grades:
             runs = path.name.split(".")[0] + ".jsonl"
             mine = [lab for lab in labels if lab["runs"] == runs]
-            agreement.report(agreement.agreement(mine, read_jsonl(path)))
+            for text, some in agreement.by_text(mine).items():
+                agreement.report(agreement.agreement(some, read_jsonl(path)), text)
         return
 
     settings = Settings()

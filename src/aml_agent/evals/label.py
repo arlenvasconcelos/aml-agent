@@ -5,6 +5,7 @@ import random
 from pathlib import Path
 from typing import Any
 
+from aml_agent.draft import SarDraft
 from aml_agent.evals.dataset import load_cases
 
 LABELS_PATH = Path("evals/labels.jsonl")
@@ -21,9 +22,18 @@ def judge_checks(graded: list[dict[str, Any]]) -> list[dict[str, Any]]:
         for r in graded
         for g in r["grades"]
         if g["grader"] == "judge"
-        and g["detail"] != "no summary to judge"
+        and g["detail"] != "nothing to judge"
+        # A close's draft checks are skipped: there is no draft to label.
+        and not g.get("skipped")
         and not g["detail"].startswith("JUDGE ERROR")
     ]
+
+
+def text_to_label(check: str, record: dict[str, Any]) -> tuple[str, str]:
+    """The text the judge read for this check, with its name: the SAR draft or the summary."""
+    if check.endswith(" draft"):
+        return "SAR DRAFT", SarDraft.model_validate(record["draft"]).to_text()
+    return "EVIDENCE SUMMARY", record["summary"]
 
 
 def stratified_sample(checks: list[dict[str, Any]], n: int, seed: int = 0) -> list[dict[str, Any]]:
@@ -56,9 +66,9 @@ def label(grades_path: Path, n: int) -> None:
     with LABELS_PATH.open("a") as out:
         for i, c in enumerate(todo, start=1):
             fact = cases[c["alert_id"]].key_facts[int(c["check"].split()[1]) - 1].fact
-            summary = records[(c["alert_id"], c["run"])]["summary"]
-            print(f"\n{'=' * 80}\n[{i}/{len(todo)}] {c['alert_id']} run {c['run']}\n")
-            print(summary)
+            name, text = text_to_label(c["check"], records[(c["alert_id"], c["run"])])
+            print(f"\n{'=' * 80}\n[{i}/{len(todo)}] {c['alert_id']} run {c['run']} · {name}\n")
+            print(text)
             print(f"\nFACT: {fact}")
             print("Pass: the fact is stated, even in other words or with rounded numbers.")
             answer = ""

@@ -35,14 +35,25 @@ def agreement(labels: list[dict[str, Any]], graded: list[dict[str, Any]]) -> Agr
     return result
 
 
+def by_text(labels: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    """Labels on summaries and on drafts, apart: a judge good on one may not be on the other.
+    A text with no labels is left out."""
+    split = {
+        "summary": [lab for lab in labels if not lab["check"].endswith(" draft")],
+        "draft": [lab for lab in labels if lab["check"].endswith(" draft")],
+    }
+    return {text: some for text, some in split.items() if some}
+
+
 def rate(agreed: int, total: int, labeled: str) -> str:
     if total == 0:
         return f"can't be measured: you labeled no {labeled}"
     return f"{agreed}/{total} ({agreed / total:.0%})"
 
 
-def report(result: Agreement) -> None:
-    print(f"\n{result.judge_model} · {result.your_passes + result.your_fails} labeled checks")
+def report(result: Agreement, text: str) -> None:
+    labeled = result.your_passes + result.your_fails
+    print(f"\n{result.judge_model} · {text} · {labeled} labeled checks")
     print(f"  TPR {rate(result.agree_on_pass, result.your_passes, 'passes')}  on your passes")
     print(f"  TNR {rate(result.agree_on_fail, result.your_fails, 'fails')}  on your fails")
     for d in result.disagreements:

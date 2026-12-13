@@ -4,9 +4,11 @@ import pytest
 from langchain_core.messages import AIMessage, ToolMessage
 from pydantic import ValidationError
 
-from aml_agent.evals.agreement import agreement, rate
+from aml_agent.evals.agreement import agreement, by_text, rate
+from aml_agent.evals.cli import grade_draft_fact, grade_fact, pass_rate
 from aml_agent.evals.dataset import KeyFact, load_cases
 from aml_agent.evals.graders import (
+    Grade,
     amounts_in,
     cited_evidence_grounded,
     draft_grounded,
@@ -17,7 +19,7 @@ from aml_agent.evals.graders import (
     right_disposition,
     stopped_on_its_own,
 )
-from aml_agent.evals.label import judge_checks, stratified_sample
+from aml_agent.evals.label import judge_checks, stratified_sample, text_to_label
 from aml_agent.evals.run import tool_calls
 
 
@@ -265,6 +267,68 @@ def test_draft_grounded_fails_a_sar_without_a_draft(cases):
     assert not draft_grounded(record, cases["ALERT-0001"]).passed
 
 
+def test_a_key_fact_is_graded_on_the_draft_as_well_as_the_summary(cases):
+    meridian_wire = cases["ALERT-0001"].key_facts[4]
+    record = make_draft_record("A wire of $27,500.00 went to Meridian Holdings Ltd.")
+    assert not grade_fact("fact 5", meridian_wire, record["summary"], judge=None).passed
+    assert grade_draft_fact(5, meridian_wire, record, judge=None) == Grade("fact 5 draft", True)
+    lost = grade_draft_fact(5, meridian_wire, make_draft_record("Deposits only."), judge=None)
+    assert not lost.passed
+    assert lost.detail == "missing ['27500.00', 'Meridian']"
+
+
+def test_a_close_skips_its_draft_checks(cases):
+    close = SAR_RECOMMENDATION | {"disposition": "close"}
+    fact = cases["ALERT-0002"].key_facts[0]
+    grade = grade_draft_fact(1, fact, make_record(recommendation=close), judge=None)
+    assert grade.skipped
+    assert not grade.passed
+
+
+def test_a_sar_without_a_draft_fails_its_draft_checks(cases):
+    fact = cases["ALERT-0001"].key_facts[0]
+    record = make_record(recommendation=SAR_RECOMMENDATION, error="TimeoutError: draft")
+    grade = grade_draft_fact(1, fact, record, judge=None)
+    assert (grade.passed, grade.skipped) == (False, False)
+    assert grade.detail == "no draft (TimeoutError: draft)"
+
+
+def test_pass_rate_leaves_skipped_runs_out_of_the_count():
+    assert pass_rate(3, 5, 0) == "3/5"
+    assert pass_rate(3, 3, 2) == "3/3 (2 skipped)"
+    assert pass_rate(0, 0, 5) == "n/a (5 skipped)"
+
+
+def test_judge_checks_include_draft_checks():
+    judge_fail = {"passed": False, "grader": "judge", "detail": "missing"}
+    graded = [
+        {
+            "alert_id": "ALERT-0001",
+            "run": 1,
+            "grades": [
+                {"check": "fact 3"} | judge_fail,
+                {"check": "fact 3 draft"} | judge_fail,
+                {"check": "fact 4 draft", "skipped": True} | judge_fail,
+            ],
+        }
+    ]
+    assert [c["check"] for c in judge_checks(graded)] == ["fact 3", "fact 3 draft"]
+
+
+def test_labeling_shows_the_text_the_judge_read():
+    record = make_draft_record("A wire of $27,500.00 went to Meridian.") | {"summary": "S"}
+    assert text_to_label("fact 3", record) == ("EVIDENCE SUMMARY", "S")
+    name, text = text_to_label("fact 3 draft", record)
+    assert name == "SAR DRAFT"
+    assert text.startswith("Subject\nCustomer C-1042") and "$27,500.00" in text
+
+
+def test_agreement_splits_labels_on_summaries_from_labels_on_drafts():
+    summary, draft = {"check": "fact 3"}, {"check": "fact 3 draft"}
+    assert by_text([summary, draft]) == {"summary": [summary], "draft": [draft]}
+    assert by_text([summary]) == {"summary": [summary]}
+
+
 def test_tool_calls_pairs_each_call_with_its_result():
     messages = [
         AIMessage("", tool_calls=[{"name": "a", "args": {"x": 1}, "id": "1"}]),
@@ -291,7 +355,7 @@ def test_judge_checks_skip_code_grades_missing_summaries_and_judge_errors():
                     "check": "fact 4",
                     "passed": False,
                     "grader": "judge",
-                    "detail": "no summary to judge",
+                    "detail": "nothing to judge",
                 },
                 {
                     "check": "fact 6",
