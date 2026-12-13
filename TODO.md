@@ -1,3 +1,5 @@
 # TODO
 
 - [ ] **Check amounts in the evidence summary.** `grounded` checks dates only, so amounts the agent rounded or made up in the summary pass ("about $1,603", 773.26, 9100 in the Dec 12 run). `cited_evidence_grounded` then trusts them. Extend `grounded` to amounts.
+- [ ] **Hold-out alert for the linked-customer rule.** The recommend and evidence prompts now say to cite other customers who dealt with the same counterparty. That rule was written for ALERT-0003 and measured only there. Add a negative alert the prompts were never tuned on: other customers share a counterparty for an innocent reason (e.g. many restaurants paying one food supplier). The right outcome is close. If the agent recommends a SAR, the rule is hurting.
+- [ ] **Facts lost between summary and draft: fix in general, not per fact.** ALERT-0003's draft dropped "graduate student" in 1/5 runs (`evals/runs/20261212-233027_gpt-6-luna.jsonl`, run 3). Don't add a rule for that one fact. Try a general fix first, e.g. the recommendation always cites who the customer is, then re-run.
