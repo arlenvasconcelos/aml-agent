@@ -69,6 +69,8 @@ The failures:
 - ALERT-0003, 1 run: the summary leaves out that the customer is a graduate student, so the recommendation and the draft can't use it.
 - ALERT-0003, 1 more run: the summary has it, but the recommend step doesn't cite it, so the draft can't use it either. The same failure appeared in earlier evals with other facts.
 
+The same eval also runs as a Langfuse experiment, with a comparison of the two workflows and screenshots: [Evals in code vs evals in Langfuse](docs/langfuse-experiment.md).
+
 Code checks are exact. Key facts marked "judge" in the report are graded by a second model, which agreed with 20/20 human labels on summaries. Its verdicts on drafts aren't validated yet.
 
 ## Run it

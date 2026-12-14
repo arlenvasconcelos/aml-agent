@@ -5,6 +5,7 @@ uv run aml-eval run --runs 1 --alert ALERT-0003   # one alert only
 uv run aml-eval grade evals/runs/<file>.jsonl     # re-grade saved runs; no agent calls
 uv run aml-eval label evals/runs/<file>.grades.jsonl   # label a sample of judge checks yourself
 uv run aml-eval agreement evals/runs/<file>*.grades.jsonl   # each judge versus your labels
+uv run aml-eval experiment --name baseline   # the same eval as a Langfuse experiment
 """
 
 import argparse
@@ -96,6 +97,15 @@ def grade_draft_fact(number: int, fact: KeyFact, record: Record, judge: BaseChat
     return grade_fact(check, fact, SarDraft.model_validate(record["draft"]).to_text(), judge)
 
 
+def grade_record(record: Record, case: Case, judge: BaseChatModel) -> list[Grade]:
+    """Every check on one run: the run graders, then each key fact in the summary and the draft."""
+    grades = [grader(record, case) for grader in RUN_GRADERS]
+    for n, fact in enumerate(case.key_facts, start=1):
+        grades.append(grade_fact(f"fact {n}", fact, record["summary"], judge))
+        grades.append(grade_draft_fact(n, fact, record, judge))
+    return grades
+
+
 def post_scores(langfuse: Langfuse, trace_id: str, grades: list[Grade], judge_model: str) -> None:
     """Attach each grade to the run's trace, so a failing check links to what the agent did."""
     for g in grades:
@@ -124,10 +134,7 @@ def grade(path: Path, settings: Settings) -> list[dict[str, Any]]:
     for record in records:
         case = cases[record["alert_id"]]
         print(f"Grading {record['alert_id']} run {record['run']}", file=sys.stderr)
-        grades = [grader(record, case) for grader in RUN_GRADERS]
-        for n, fact in enumerate(case.key_facts, start=1):
-            grades.append(grade_fact(f"fact {n}", fact, record["summary"], judge))
-            grades.append(grade_draft_fact(n, fact, record, judge))
+        grades = grade_record(record, case, judge)
         if langfuse and record.get("trace_id"):
             post_scores(langfuse, record["trace_id"], grades, settings.judge_model)
         graded.append(
@@ -195,6 +202,8 @@ def main() -> None:
     label_cmd.add_argument("-n", type=int, default=20, help="checks to label (default 20)")
     agree_cmd = commands.add_parser("agreement", help="compare judges with your labels")
     agree_cmd.add_argument("grades", type=Path, nargs="+", help="grades files, one per judge")
+    exp_cmd = commands.add_parser("experiment", help="run the eval as a Langfuse experiment")
+    exp_cmd.add_argument("--name", required=True, help="the experiment run's name")
     args = parser.parse_args()
 
     if args.command == "label":
@@ -210,6 +219,12 @@ def main() -> None:
         return
 
     settings = Settings()
+    if args.command == "experiment":
+        # Imported here: the experiment module imports this one.
+        from aml_agent.evals.experiment import run_experiment
+
+        run_experiment(args.name, settings)
+        return
     if args.command == "run":
         path = run(load_cases(alert_ids=args.alert), args.runs, settings)
     else:

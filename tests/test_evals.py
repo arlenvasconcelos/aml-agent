@@ -1,3 +1,4 @@
+import json
 from decimal import Decimal
 
 import pytest
@@ -7,6 +8,7 @@ from pydantic import ValidationError
 from aml_agent.evals.agreement import agreement, by_text, rate
 from aml_agent.evals.cli import grade_draft_fact, grade_fact, pass_rate, post_scores
 from aml_agent.evals.dataset import KeyFact, load_cases
+from aml_agent.evals.experiment import case_of
 from aml_agent.evals.graders import (
     Grade,
     amounts_in,
@@ -461,3 +463,10 @@ def test_post_scores_sends_each_grade_once_and_skips_skipped_checks():
     assert [s["score_id"] for s in langfuse.scores[:2]] == [
         s["score_id"] for s in langfuse.scores[2:]
     ]
+
+
+def test_a_case_survives_the_round_trip_through_a_langfuse_dataset_item():
+    case = load_cases(alert_ids=["ALERT-0001"])[0]
+    expected = json.loads(json.dumps(case.model_dump(mode="json", exclude={"alert_text"})))
+
+    assert case_of({"alert_text": case.alert_text}, expected) == case
