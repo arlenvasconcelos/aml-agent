@@ -4,6 +4,7 @@ import time
 from typing import Any
 
 from langchain_core.messages import AIMessage, AnyMessage, ToolMessage
+from langfuse.langchain import CallbackHandler
 from langgraph.graph.state import CompiledStateGraph
 
 from aml_agent.evals.dataset import Case
@@ -32,10 +33,18 @@ def tool_calls(messages: list[AnyMessage]) -> list[dict[str, Any]]:
     return calls
 
 
-def record_run(case: Case, run: int, model: str, graph: CompiledStateGraph) -> dict[str, Any]:
+def record_run(
+    case: Case,
+    run: int,
+    model: str,
+    graph: CompiledStateGraph,
+    session: str,
+    tracing: CallbackHandler | None = None,
+) -> dict[str, Any]:
     """Run the investigation graph on one alert up to the human review, and record it as JSON.
 
     The eval stops at the review pause: it grades the agent's work, not an analyst's decision.
+    `session` (the runs file's timestamp) keeps each eval's runs in their own Langfuse session.
     """
     record: dict[str, Any] = {
         "alert_id": case.alert_id,
@@ -49,15 +58,20 @@ def record_run(case: Case, run: int, model: str, graph: CompiledStateGraph) -> d
         "recommendation": None,
         "draft": None,
         "error": None,
+        "trace_id": None,
     }
     started = time.perf_counter()
-    config = thread(f"{case.alert_id}-run{run}")
+    config = thread(f"{session}-{case.alert_id}-run{run}")
+    config["metadata"]["langfuse_tags"] = ["eval"]
     try:
         graph.invoke({"alert_text": case.alert_text}, config)
     # Broad on purpose: a timeout or a malformed model reply is a failed run to grade,
     # not a reason to abort the remaining runs.
     except Exception as exc:  # noqa: BLE001
         record["error"] = f"{type(exc).__name__}: {exc}"
+
+    if tracing:
+        record["trace_id"] = tracing.last_trace_id
 
     # The checkpointer kept every step that finished, so a failed run still records its progress.
     state = graph.get_state(config).values

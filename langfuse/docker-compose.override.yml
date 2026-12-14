@@ -1,0 +1,14 @@
+# Local changes to Langfuse's own docker-compose.yml, which stays as downloaded so it can be updated.
+# Docker Compose merges this file on top of it automatically.
+services:
+  # Reachable from this machine only: the upstream file opens these ports to the whole network.
+  langfuse-web:
+    ports: !override
+      - 127.0.0.1:3000:3000
+  minio:
+    ports: !override
+      - 127.0.0.1:9090:9000
+      - 127.0.0.1:9091:9001
+  # Not used here (it proxies model calls for Langfuse's in-app features).
+  langfuse-ai-gateway:
+    profiles: [disabled]

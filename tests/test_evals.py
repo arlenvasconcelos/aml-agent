@@ -5,7 +5,7 @@ from langchain_core.messages import AIMessage, ToolMessage
 from pydantic import ValidationError
 
 from aml_agent.evals.agreement import agreement, by_text, rate
-from aml_agent.evals.cli import grade_draft_fact, grade_fact, pass_rate
+from aml_agent.evals.cli import grade_draft_fact, grade_fact, pass_rate, post_scores
 from aml_agent.evals.dataset import KeyFact, load_cases
 from aml_agent.evals.graders import (
     Grade,
@@ -436,3 +436,28 @@ def test_tnr_without_labeled_fails_is_not_a_number():
     assert rate(result.agree_on_fail, result.your_fails, "fails") == (
         "can't be measured: you labeled no fails"
     )
+
+
+def test_post_scores_sends_each_grade_once_and_skips_skipped_checks():
+    class FakeLangfuse:
+        def __init__(self):
+            self.scores = []
+
+        def create_score(self, **score):
+            self.scores.append(score)
+
+    grades = [
+        Grade("right_disposition", True),
+        Grade("fact 1", False, "judge", "missing the date"),
+        Grade("fact 1 draft", False, "judge", "no draft for a close", skipped=True),
+    ]
+    langfuse = FakeLangfuse()
+    post_scores(langfuse, "trace-1", grades, "terra")
+    post_scores(langfuse, "trace-1", grades, "terra")
+
+    first = [(s["name"], s["value"], s["comment"]) for s in langfuse.scores[:2]]
+    assert first == [("right_disposition", 1.0, None), ("fact 1", 0.0, "missing the date")]
+    # A re-grade reuses the score IDs, so Langfuse updates scores instead of adding new ones.
+    assert [s["score_id"] for s in langfuse.scores[:2]] == [
+        s["score_id"] for s in langfuse.scores[2:]
+    ]

@@ -30,6 +30,7 @@ from aml_agent.investigation import (
     thread,
 )
 from aml_agent.llm import get_chat_model
+from aml_agent.tracing import tracing_handler
 
 CHECKPOINTS = Path("data/checkpoints.db")
 
@@ -215,6 +216,8 @@ def main() -> None:
     graph = build_investigation_graph(
         get_chat_model(settings), build_tools(connect()), open_checkpointer(CHECKPOINTS)
     )
+    if handler := tracing_handler(settings):
+        graph = graph.with_config(callbacks=[handler])
     if args.command == "investigate":
         investigate(graph, args.alert)
     elif args.command == "review":

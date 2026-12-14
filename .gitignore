@@ -17,3 +17,6 @@ data/bank.db
 
 # Paused and finished investigations, from `uv run aml-agent`
 data/checkpoints.db*
+
+# Local Langfuse secrets
+langfuse/.env

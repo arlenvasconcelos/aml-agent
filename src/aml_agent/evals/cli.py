@@ -32,6 +32,8 @@ from aml_agent.evals.label import LABELS_PATH, label, read_jsonl
 from aml_agent.evals.run import record_run
 from aml_agent.investigation import build_investigation_graph, strict_serializer
 from aml_agent.llm import get_chat_model, get_judge_model
+from aml_agent.tracing import langfuse_client, tracing_handler
+from langfuse import Langfuse
 
 RUNS_DIR = Path("evals/runs")
 JUDGE_ATTEMPTS = 3
@@ -42,6 +44,8 @@ def run(cases: list[Case], runs: int, settings: Settings) -> Path:
     graph = build_investigation_graph(
         get_chat_model(settings), build_tools(connect()), InMemorySaver(serde=strict_serializer())
     )
+    if handler := tracing_handler(settings):
+        graph = graph.with_config(callbacks=[handler])
     RUNS_DIR.mkdir(parents=True, exist_ok=True)
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     path = RUNS_DIR / f"{stamp}_{settings.llm_model.replace(':', '-').replace('/', '-')}.jsonl"
@@ -49,7 +53,7 @@ def run(cases: list[Case], runs: int, settings: Settings) -> Path:
     with path.open("w") as out:
         for case in cases:
             for i in range(1, runs + 1):
-                record = record_run(case, i, settings.llm_model, graph)
+                record = record_run(case, i, settings.llm_model, graph, stamp, handler)
                 out.write(json.dumps(record, default=str, ensure_ascii=False) + "\n")
                 out.flush()
                 status = "ERROR" if record["error"] else f"{record['tool_rounds']} tool rounds"
@@ -91,10 +95,29 @@ def grade_draft_fact(number: int, fact: KeyFact, record: Record, judge: BaseChat
     return grade_fact(check, fact, SarDraft.model_validate(record["draft"]).to_text(), judge)
 
 
+def post_scores(langfuse: Langfuse, trace_id: str, grades: list[Grade], judge_model: str) -> None:
+    """Attach each grade to the run's trace, so a failing check links to what the agent did."""
+    for g in grades:
+        if g.skipped:
+            continue
+        langfuse.create_score(
+            trace_id=trace_id,
+            name=g.check,
+            value=float(g.passed),
+            data_type="BOOLEAN",
+            comment=g.detail or None,
+            metadata={"grader": g.grader, "judge_model": judge_model},
+            # The same ID on every re-grade with this judge, so Langfuse updates the score
+            # instead of adding a second one.
+            score_id=Langfuse.create_trace_id(seed=f"{trace_id}/{g.check}/{judge_model}"),
+        )
+
+
 def grade(path: Path, settings: Settings) -> list[dict[str, Any]]:
     records = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
     cases = {c.alert_id: c for c in load_cases(alert_ids=sorted({r["alert_id"] for r in records}))}
     judge = get_judge_model(settings)
+    langfuse = langfuse_client(settings)
 
     graded = []
     for record in records:
@@ -104,6 +127,8 @@ def grade(path: Path, settings: Settings) -> list[dict[str, Any]]:
         for n, fact in enumerate(case.key_facts, start=1):
             grades.append(grade_fact(f"fact {n}", fact, record["summary"], judge))
             grades.append(grade_draft_fact(n, fact, record, judge))
+        if langfuse and record.get("trace_id"):
+            post_scores(langfuse, record["trace_id"], grades, settings.judge_model)
         graded.append(
             {
                 "alert_id": record["alert_id"],

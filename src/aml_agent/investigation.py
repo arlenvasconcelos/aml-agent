@@ -123,12 +123,18 @@ def build_investigation_graph(
     )
     graph.add_edge("draft", "review")
     graph.add_conditional_edges("review", lambda s: END if s.get("final_disposition") else "draft")
-    return graph.compile(checkpointer=checkpointer)
+    return graph.compile(checkpointer=checkpointer, name="investigation")
 
 
 def thread(thread_id: str) -> dict:
-    """The config that names one saved investigation, to start it or to resume it."""
-    return {"configurable": {"thread_id": thread_id}}
+    """The config that names one saved investigation, to start it or to resume it.
+
+    The same ID is the Langfuse session, so the first run and every review resume are grouped.
+    """
+    return {
+        "configurable": {"thread_id": thread_id},
+        "metadata": {"langfuse_session_id": thread_id},
+    }
 
 
 def strict_serializer() -> JsonPlusSerializer:

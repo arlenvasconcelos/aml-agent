@@ -28,3 +28,17 @@ class Settings(BaseSettings):
     # A different model from the agent's, so no model grades its own writing.
     judge_provider: Provider = "ollama"
     judge_model: str = "qwen3:30b"
+
+    # Langfuse tracing, self-hosted (see langfuse/). Tracing is off unless both keys are set.
+    langfuse_public_key: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("AML_LANGFUSE_PUBLIC_KEY", "LANGFUSE_PUBLIC_KEY"),
+    )
+    langfuse_secret_key: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("AML_LANGFUSE_SECRET_KEY", "LANGFUSE_SECRET_KEY"),
+    )
+    langfuse_host: str = Field(
+        default="http://localhost:3000",
+        validation_alias=AliasChoices("AML_LANGFUSE_HOST", "LANGFUSE_HOST"),
+    )
