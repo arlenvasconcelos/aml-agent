@@ -42,7 +42,7 @@ def run(cases: list[Case], runs: int, settings: Settings) -> Path:
     # In memory is enough here: eval runs never resume, they stop at the review pause.
     graph = build_investigation_graph(
         get_chat_model(settings),
-        mcp_tools(settings.bank_mcp_url),
+        mcp_tools(settings.bank_mcp_url, settings.bank_mcp_token.get_secret_value()),
         InMemorySaver(serde=strict_serializer()),
     )
     if handler := tracing_handler(settings):

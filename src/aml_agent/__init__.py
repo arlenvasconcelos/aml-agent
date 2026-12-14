@@ -213,7 +213,9 @@ def main() -> None:
 
     settings = Settings()
     graph = build_investigation_graph(
-        get_chat_model(settings), mcp_tools(settings.bank_mcp_url), open_checkpointer(CHECKPOINTS)
+        get_chat_model(settings),
+        mcp_tools(settings.bank_mcp_url, settings.bank_mcp_token.get_secret_value()),
+        open_checkpointer(CHECKPOINTS),
     )
     if handler := tracing_handler(settings):
         graph = graph.with_config(callbacks=[handler])

@@ -6,9 +6,15 @@ from langchain_core.tools import BaseTool, StructuredTool
 from langchain_mcp_adapters.tools import load_mcp_tools
 
 
-def mcp_tools(url: str) -> list[BaseTool]:
-    """The server's tools. Each call opens its own short MCP session."""
-    connection = {"transport": "streamable_http", "url": url}
+def mcp_tools(url: str, token: str) -> list[BaseTool]:
+    """The server's tools. Each call opens its own short MCP session, sending the token."""
+    if not token:
+        raise SystemExit("AML_BANK_MCP_TOKEN is not set in .env; the bank server will refuse us.")
+    connection = {
+        "transport": "streamable_http",
+        "url": url,
+        "headers": {"Authorization": f"Bearer {token}"},
+    }
     return [_sync(tool) for tool in asyncio.run(load_mcp_tools(None, connection=connection))]
 
 

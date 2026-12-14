@@ -31,6 +31,8 @@ class Settings(BaseSettings):
 
     # The bank tools come from this MCP server (run `aml-bank-mcp`).
     bank_mcp_url: str = "http://127.0.0.1:8000/mcp"
+    # The bearer token the server requires and the agent sends. Only in .env, never in code.
+    bank_mcp_token: SecretStr = SecretStr("")
 
     # Langfuse tracing, self-hosted (see langfuse/). Tracing is off unless both keys are set.
     langfuse_public_key: str | None = Field(
