@@ -109,4 +109,4 @@ Each choice below names what it gave up and what would show it was wrong.
 - **5 runs per alert is a small sample.** A 3/5 vs 5/5 difference can be noise. The branch-number drops seen in one eval didn't recur in the next.
 - **Two outcomes only.** The agent recommends `recommend_sar` or `close`. Escalation, a request for information, and continued monitoring aren't modelled. Confidence is a self-reported label, not a calibrated probability.
 - **Not a compliance product.** No access control per analyst, no retention policy, customer names unmasked in traces, and one shared token on the tool server. A human makes every final decision, and the system is built so they must.
-- **Costs aren't tracked.** Langfuse records tokens, but it has no prices for these models, so cost shows $0.
+- **Costs are tracked only in part.** The agent's model calls are priced in Langfuse (about $0.0024 for one ALERT-0002 investigation), but the prices live in the local Langfuse database, not in this repo. The judge's calls aren't traced, so eval costs are undercounted. The Langfuse totals haven't been checked against the OpenAI bill yet.
