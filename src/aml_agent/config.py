@@ -29,6 +29,9 @@ class Settings(BaseSettings):
     judge_provider: Provider = "ollama"
     judge_model: str = "qwen3:30b"
 
+    # The bank tools come from this MCP server (run `aml-bank-mcp`).
+    bank_mcp_url: str = "http://127.0.0.1:8000/mcp"
+
     # Langfuse tracing, self-hosted (see langfuse/). Tracing is off unless both keys are set.
     langfuse_public_key: str | None = Field(
         default=None,

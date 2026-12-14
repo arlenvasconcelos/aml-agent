@@ -8,17 +8,20 @@ authors = [
 ]
 requires-python = ">=3.13"
 dependencies = [
+    "langchain-mcp-adapters>=0.3.2",
     "langchain-ollama>=1.2.0",
     "langchain-openai>=1.8.7",
     "langfuse>=5.3.0",
     "langgraph>=1.2.25",
     "langgraph-checkpoint-sqlite>=3.2.0",
+    "mcp>=1.30.0",
     "pydantic-settings>=2.16.4",
 ]
 
 [project.scripts]
 aml-agent = "aml_agent:main"
 aml-seed = "aml_agent.bank.seed:main"
+aml-bank-mcp = "aml_agent.bank.mcp_server:main"
 aml-eval = "aml_agent.evals.cli:main"
 
 [build-system]

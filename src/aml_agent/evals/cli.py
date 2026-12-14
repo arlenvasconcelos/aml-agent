@@ -20,8 +20,7 @@ from typing import Any
 from langchain_core.language_models import BaseChatModel
 from langgraph.checkpoint.memory import InMemorySaver
 
-from aml_agent.bank.db import connect
-from aml_agent.bank.tools import build_tools
+from aml_agent.bank.mcp_client import mcp_tools
 from aml_agent.config import Settings
 from aml_agent.draft import SarDraft
 from aml_agent.evals import agreement
@@ -42,7 +41,9 @@ JUDGE_ATTEMPTS = 3
 def run(cases: list[Case], runs: int, settings: Settings) -> Path:
     # In memory is enough here: eval runs never resume, they stop at the review pause.
     graph = build_investigation_graph(
-        get_chat_model(settings), build_tools(connect()), InMemorySaver(serde=strict_serializer())
+        get_chat_model(settings),
+        mcp_tools(settings.bank_mcp_url),
+        InMemorySaver(serde=strict_serializer()),
     )
     if handler := tracing_handler(settings):
         graph = graph.with_config(callbacks=[handler])

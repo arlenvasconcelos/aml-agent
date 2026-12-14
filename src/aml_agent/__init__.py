@@ -19,8 +19,7 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command, StateSnapshot
 from pydantic import ValidationError
 
-from aml_agent.bank.db import connect
-from aml_agent.bank.tools import build_tools
+from aml_agent.bank.mcp_client import mcp_tools
 from aml_agent.config import Settings
 from aml_agent.evidence import WORKFLOW
 from aml_agent.investigation import (
@@ -214,7 +213,7 @@ def main() -> None:
 
     settings = Settings()
     graph = build_investigation_graph(
-        get_chat_model(settings), build_tools(connect()), open_checkpointer(CHECKPOINTS)
+        get_chat_model(settings), mcp_tools(settings.bank_mcp_url), open_checkpointer(CHECKPOINTS)
     )
     if handler := tracing_handler(settings):
         graph = graph.with_config(callbacks=[handler])
