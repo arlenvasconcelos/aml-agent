@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2 # it publishes no major-version tag
       # No secrets needed: the tests seed their own bank, fake the models, and serve MCP locally.
       - run: uv sync --locked
       - run: uv run ruff check .
