@@ -24,19 +24,20 @@ The output above is abridged. The real output prints each step in full.
 ```mermaid
 flowchart LR
     alert[/Alert text/] --> triage
-    subgraph graph [LangGraph investigation graph]
+    subgraph investigation [LangGraph investigation graph]
         triage --> evidence
         evidence --> recommend
-        recommend -- recommend_sar --> draft
-        recommend -- close --> review
+        recommend -->|recommend_sar| draft
+        recommend -->|close| review
         draft --> review
-        review -- override to SAR --> draft
+        review -->|override to SAR| draft
     end
-    evidence <-- "tool calls over MCP<br/>(Streamable HTTP, bearer token)" --> mcp[aml-bank-mcp server]
+    evidence -->|"tool calls over MCP (Streamable HTTP, bearer token)"| mcp[aml-bank-mcp server]
     mcp --> bank[(bank.db)]
-    review <-. "pause and resume" .-> analyst((Analyst))
-    graph -. checkpoints .-> sqlite[(checkpoints.db)]
-    graph -. traces, eval scores .-> langfuse[Langfuse, self-hosted]
+    review -->|pauses for| analyst((Analyst))
+    analyst -->|approve or override| review
+    investigation -.->|checkpoints| sqlite[(checkpoints.db)]
+    investigation -.->|"traces, eval scores"| langfuse[Langfuse, self-hosted]
 ```
 
 - **triage**: one structured LLM call that turns the alert text into typed fields: customer, rule, transactions, urgency. Totals are computed in code, not by the model.
