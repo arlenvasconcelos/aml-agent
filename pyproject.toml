@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "An LLM workflow that investigates AML alerts and drafts recommendations for human review."
 readme = "README.md"
 authors = [
-    { name = "Arlen", email = "46004678+arlenvasconcelos@users.noreply.github.com" }
+    { name = "Arlen", email = "" }
 ]
 requires-python = ">=3.13"
 dependencies = [
